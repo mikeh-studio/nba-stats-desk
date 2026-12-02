@@ -57,6 +57,20 @@ def _person(player_id: Any, name: Any, team: Any) -> dict[str, Any]:
     }
 
 
+def _trending_question(name: str, item: dict[str, Any], payload: dict[str, Any]) -> str:
+    """Ask about the same team-game dates and phase the card was computed on.
+
+    The card compares the team's last four games, which a player who missed a
+    game did not all play; "his last four games" would select different games.
+    """
+    window = item.get("current") or {}
+    start, end = window.get("start_date"), window.get("end_date")
+    phase = "playoffs" if payload.get("season_type") == "Playoffs" else "regular season"
+    if start and end:
+        return f"Tell me how {name} performed from {start} to {end} in the {phase}"
+    return f"Tell me how {name} has been performing over the last four games"
+
+
 def trending_cards(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Top surging players: production up versus their previous window."""
     if not payload or payload.get("state") != "ready":
@@ -82,7 +96,7 @@ def trending_cards(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
                 "headline": f"+{stat[1]:.1f} {stat[0]}" if stat else "Trending up",
                 "detail": window,
                 "note": f"Production +{delta:.1f}" if delta is not None else None,
-                "question": f"Tell me how {name} has been performing over the last four games",
+                "question": _trending_question(name, item, payload),
                 "href": f"/players/{item.get('player_id')}",
             }
         )

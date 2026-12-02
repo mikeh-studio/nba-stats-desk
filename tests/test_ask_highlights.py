@@ -23,7 +23,11 @@ def _item(player_id: int, name: str, surge_rank: int | None, **values: Any) -> d
         "player_id": player_id,
         "player_name": name,
         "team_abbr": "TST",
-        "current": {"values": current},
+        "current": {
+            "values": current,
+            "start_date": "2026-11-20",
+            "end_date": "2026-11-27",
+        },
         "previous": {"values": previous},
         "production_delta": 6.0,
         "surge_rank": surge_rank,
@@ -33,6 +37,7 @@ def _item(player_id: int, name: str, surge_rank: int | None, **values: Any) -> d
 TRENDING = {
     "state": "ready",
     "period": "four_games",
+    "season_type": "Regular Season",
     "data_through": "2026-11-29",
     "items": [
         _item(1, "Points Riser", 2, pts=26.2),
@@ -56,7 +61,11 @@ def test_trending_cards_take_top_three_surges_with_weighted_headline_stat():
     assert cards[0]["headline"] == "+4.0 REB"
     assert cards[1]["headline"] == "+6.2 PTS"
     assert cards[0]["detail"] == "Last 4 games vs previous 4"
-    assert cards[0]["question"].startswith("Tell me how Glass Riser")
+    # The drafted question reuses the card's team-game dates and phase.
+    assert cards[0]["question"] == (
+        "Tell me how Glass Riser performed from 2026-11-20 to 2026-11-27"
+        " in the regular season"
+    )
     assert cards[0]["headshot_url"].endswith("/2.png")
     assert trending_cards({"state": "empty", "items": []}) == []
     assert trending_cards(None) == []
@@ -98,11 +107,17 @@ class _Repo:
     def __init__(self, *, trending_error: bool = False, shift_error: bool = False):
         self.trending_error = trending_error
         self.shift_error = shift_error
+        self.trending_calls = 0
 
     def get_what_changed(self, **kwargs):
+        self.trending_calls += 1
         if self.trending_error:
             raise RuntimeError("warehouse down")
-        assert kwargs == {"period": "four_games"}
+        assert kwargs == {
+            "period": "four_games",
+            "season_type": "Regular Season",
+            "as_of": None,
+        }
         return TRENDING
 
     def get_similarity_role_shifts(self, *, limit: int = 1):
@@ -147,3 +162,16 @@ def test_ask_page_puts_composer_above_three_suggestions_and_highlights():
     examples = text[starters : text.index("data-ask-highlights")]
     assert examples.count('class="ask-example"') == 3
     assert text.count("ask-highlight-skeleton") == 3
+
+
+def test_highlights_share_the_trending_cache_with_what_changed():
+    repo = _Repo()
+    try:
+        client = _client(repo)
+        client.get("/api/what-changed")
+        client.get("/api/ask/highlights")
+        client.get("/api/ask/highlights")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert repo.trending_calls == 1

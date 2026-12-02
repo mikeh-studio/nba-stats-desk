@@ -82,8 +82,17 @@ NUMBER_WORDS = {
     "ten": 10,
     "eleven": 11,
     "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
     "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
     "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
     "couple of": 2,
     "couple": 2,
 }
@@ -96,7 +105,7 @@ _COUNT = "|".join(
 RECENT_GAMES_RE = re.compile(
     r"\b(?:(?:over|in|across|during|for)\s+)?(?:(?:his|her|their|the)\s+)?"
     r"(?:last|past|previous|latest|most\s+recent|recent)\s+"
-    r"(?:(?P<count>\d{1,2}|" + _COUNT + "|" + "|".join(VAGUE_GAME_COUNTS) + r")\s+)?"
+    r"(?:(?P<count>\d+|" + _COUNT + "|" + "|".join(VAGUE_GAME_COUNTS) + r")\s+)?"
     r"(?P<unit>games?|appearances?|outings?)\b",
     re.I,
 )
@@ -186,7 +195,13 @@ def wants_overview(question):
         and not bool(
             re.search(
                 r"\b(fantasy|rank|top|compare|versus|vs|opponent|against|home|away|road|who|which|leaders?|led|best|most|highest|percentages?|game[ -]logs?|game[ -]by[ -]game)\b",
-                BASELINE_CLAUSE.sub("", original),
+                # "most recent N games" is a time window, not a ranking cue.
+                re.sub(
+                    r"\bmost\s+recent\b",
+                    "recent",
+                    BASELINE_CLAUSE.sub("", original),
+                    flags=re.I,
+                ),
                 re.I,
             )
         )

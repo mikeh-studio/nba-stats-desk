@@ -82,6 +82,12 @@ def test_feature_set_detection_falls_back_for_rows_from_the_previous_model():
     assert detect_feature_set([{"norm_season_avg_pts": 0.4}]) is LEGACY_FEATURE_SET
 
 
+def test_full_legacy_row_is_detected_despite_columns_shared_with_style_model():
+    # Size and shot-location columns exist in both models; only style_* is new.
+    legacy_row = {f"norm_{name}": 0.3 for name in LEGACY_FEATURE_SET.columns}
+    assert detect_feature_set([legacy_row]) is LEGACY_FEATURE_SET
+
+
 def test_similarity_map_reports_weekly_run_quality_and_role_shifts(monkeypatch):
     repo = _repository(_published_rows(), monkeypatch)
 
@@ -180,11 +186,14 @@ def test_legacy_rows_still_rank_neighbors_without_breakdowns(monkeypatch):
         )
     repo = _repository(legacy, monkeypatch)
 
-    orbit = repo.get_similarity_orbit(1)
+    orbit = repo.get_similarity_orbit(1, lens="size")
 
     assert orbit["is_legacy_profile"] is True
     assert [n["player_id"] for n in orbit["neighbors"]] == [2, 3]
     assert orbit["neighbors"][0]["breakdown"] == []
+    # The requested lens is not applied to legacy rows, so it is not reported.
+    assert orbit["lens"] == "overall"
+    assert orbit["axes"] == []
 
 
 def test_orbit_position_uses_difference_direction_and_score_radius():

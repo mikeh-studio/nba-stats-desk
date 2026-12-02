@@ -930,6 +930,9 @@ class BigQuerySimilarityMixin(BigQueryBaseMixin):
             "dropped": dropped,
             "has_history": has_history,
             "is_legacy_profile": feature_set.is_legacy,
+            # Legacy rows are ranked on the overall vector and placed by rank,
+            # so report that lens and no measured direction guides.
+            **({"lens": "overall", "axes": []} if feature_set.is_legacy else {}),
         }
 
     def get_similarity_role_shifts(self, *, limit: int = 1) -> list[dict[str, Any]]:

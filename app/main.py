@@ -91,7 +91,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261202-comps-season-complete"
+STATIC_VERSION = "20261202-comps-review-fixes"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -2504,14 +2504,27 @@ def api_ask_highlights(
     """
     from app.ask_highlights import build_ask_highlights
 
+    token = _repo_cache_token(repo)
     trending: dict[str, Any] | None = None
     try:
-        trending = repo.get_what_changed(period="four_games")
+        # Same key and arguments as /api/what-changed, so the homepage shares
+        # that server-side cache instead of rebuilding the league payload.
+        trending = _get_cached_payload(
+            (token, "what_changed", "four_games", "Regular Season", None),
+            900,
+            lambda: repo.get_what_changed(
+                period="four_games", season_type="Regular Season", as_of=None
+            ),
+        )
     except Exception:  # noqa: BLE001 - optional homepage highlight
         app_logger.warning("Ask highlights: trending source unavailable", exc_info=True)
     role_shift: dict[str, Any] | None = None
     try:
-        shifts = repo.get_similarity_role_shifts(limit=1)
+        shifts = _get_cached_payload(
+            (token, "similarity_role_shifts", 1),
+            900,
+            lambda: repo.get_similarity_role_shifts(limit=1),
+        )
         role_shift = shifts[0] if shifts else None
     except Exception:  # noqa: BLE001 - optional homepage highlight
         app_logger.warning(

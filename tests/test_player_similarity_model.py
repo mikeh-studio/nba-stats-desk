@@ -791,6 +791,31 @@ def test_player_base_archetype_refines_broad_cluster_families():
     assert label == "Secondary Creator"
 
 
+def test_training_rejects_feature_input_built_before_the_weekly_style_model() -> None:
+    frame = _training_frame()
+    legacy = frame.drop(columns=list(model.STYLE_INPUT_COLUMNS))
+
+    with pytest.raises(ValueError, match="no weekly style values"):
+        model.train_player_similarity_model(legacy, cluster_count=3)
+
+
+def test_training_rejects_feature_input_whose_style_columns_are_all_empty() -> None:
+    frame = _training_frame()
+    for column in model.STYLE_INPUT_COLUMNS:
+        frame[column] = None
+
+    with pytest.raises(ValueError, match="no weekly style values"):
+        model.train_player_similarity_model(frame, cluster_count=3)
+
+
+def test_top_neighbor_ids_never_include_the_player_in_a_small_cohort() -> None:
+    values = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 2.0]])
+
+    neighbors = model._top_neighbor_ids(values, [1, 2, 3], limit=5)
+
+    assert neighbors == [[2, 3], [1, 3], [1, 2]]
+
+
 def test_train_player_similarity_model_emits_projection_columns() -> None:
     result = model.train_player_similarity_model(_training_frame(), cluster_count=3)
 
