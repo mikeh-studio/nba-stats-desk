@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dags"))
 
 import nba_pipeline as pipeline
+from test_player_similarity_model import _style
 
 
 def test_compute_replay_start_uses_inclusive_window():
@@ -2337,6 +2338,11 @@ def test_build_player_similarity_outputs_returns_normalized_feature_tables():
         ]
     )
 
+    # The weekly style model reads per-75 style columns; translate the legacy
+    # box-score fixture the same way the model's own tests do.
+    feature_rows = pd.DataFrame(
+        [_style(row) for row in feature_rows.to_dict("records")]
+    )
     outputs = pipeline.build_player_similarity_outputs(feature_rows, cluster_count=4)
 
     assert set(outputs) == {"features", "archetypes"}
@@ -2455,7 +2461,7 @@ def test_create_similarity_mlops_tables_defines_lifecycle_contract():
         "git_sha",
         "feature_quality_status",
         "feature_payload_json",
-        "season_ts_pct",
+        "style_pts_per75",
     } <= feature_columns
 
     model_runs = tables["demo.nba_ml.similarity_model_runs"]
