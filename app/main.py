@@ -91,7 +91,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261128-ask-opponent-metric-scope"
+STATIC_VERSION = "20261202-comps-review-fixes"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -2429,19 +2429,27 @@ def weekly_pts_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "weekly_pts.html", context)
 
 
-@app.get("/visualize", response_class=RedirectResponse)
-def visualize_page() -> RedirectResponse:
+def _retired_page_redirect(request: Request) -> RedirectResponse:
+    """Performance and Trending were folded into the Ask homepage highlight."""
+    query = request.url.query
     return RedirectResponse(
-        url="/performance"
-        if current_season() == DEFAULT_SEASON
-        else f"/performance?season={current_season()}"
+        url="/ask" + (f"?{query}" if query else ""), status_code=307
     )
+
+
+@app.get("/visualize", response_class=RedirectResponse)
+def visualize_page(request: Request) -> RedirectResponse:
+    return _retired_page_redirect(request)
 
 
 @app.get("/performance", response_class=HTMLResponse)
 def performance_page(
     request: Request,
-) -> HTMLResponse:
+) -> Response:
+    # The verified-publication workflow keeps its Performance view; the public
+    # app retired the page in favor of the Ask "This week" highlight.
+    if not getattr(request.app.state, "production_publication_enabled", False):
+        return _retired_page_redirect(request)
     context = {
         "request": request,
         "page_title": "Performance",
@@ -2454,17 +2462,9 @@ def performance_page(
     return templates.TemplateResponse(request, "performance.html", context)
 
 
-@app.get("/what-changed", response_class=HTMLResponse)
-def what_changed_page(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(
-        request,
-        "what_changed.html",
-        {
-            "request": request,
-            "page_title": "Trending",
-            "season": current_season(),
-        },
-    )
+@app.get("/what-changed", response_class=RedirectResponse)
+def what_changed_page(request: Request) -> RedirectResponse:
+    return _retired_page_redirect(request)
 
 
 @app.get("/api/what-changed")
@@ -2493,6 +2493,47 @@ def api_what_changed(
     return payload
 
 
+@app.get("/api/ask/highlights")
+def api_ask_highlights(
+    response: Response,
+    repo: Annotated[WarehouseRepository, Depends(get_repository)],
+) -> dict:
+    """Compact "This week" strip for the Ask homepage.
+
+    Each source is optional: a failure in one leaves the other's cards.
+    """
+    from app.ask_highlights import build_ask_highlights
+
+    token = _repo_cache_token(repo)
+    trending: dict[str, Any] | None = None
+    try:
+        # Same key and arguments as /api/what-changed, so the homepage shares
+        # that server-side cache instead of rebuilding the league payload.
+        trending = _get_cached_payload(
+            (token, "what_changed", "four_games", "Regular Season", None),
+            900,
+            lambda: repo.get_what_changed(
+                period="four_games", season_type="Regular Season", as_of=None
+            ),
+        )
+    except Exception:  # noqa: BLE001 - optional homepage highlight
+        app_logger.warning("Ask highlights: trending source unavailable", exc_info=True)
+    role_shift: dict[str, Any] | None = None
+    try:
+        shifts = _get_cached_payload(
+            (token, "similarity_role_shifts", 1),
+            900,
+            lambda: repo.get_similarity_role_shifts(limit=1),
+        )
+        role_shift = shifts[0] if shifts else None
+    except Exception:  # noqa: BLE001 - optional homepage highlight
+        app_logger.warning(
+            "Ask highlights: role-change source unavailable", exc_info=True
+        )
+    _set_public_cache_header(response, 300)
+    return build_ask_highlights(trending, role_shift)
+
+
 @app.get("/api/similarity-map")
 def api_similarity_map(
     repo: Annotated[WarehouseRepository, Depends(get_repository)],
@@ -2509,32 +2550,78 @@ def api_similarity_map_neighbors(
     return repo.get_similarity_neighbors(player_id, limit=limit)
 
 
+@app.get("/api/similarity-map/orbit/{player_id}")
+def api_similarity_map_orbit(
+    player_id: int,
+    repo: Annotated[WarehouseRepository, Depends(get_repository)],
+    lens: Literal["overall", "scoring", "creation", "interior", "size"] = "overall",
+    limit: int = Query(default=18, ge=1, le=30),
+) -> dict:
+    return repo.get_similarity_orbit(player_id, lens=lens, limit=limit)
+
+
 @app.get("/similarity-methodology", response_class=HTMLResponse)
 def similarity_methodology_page(request: Request) -> HTMLResponse:
-    from app.repository import SIMILARITY_FEATURE_COLUMNS
+    from app.repository._constants import (
+        SIMILARITY_FAMILY_LABELS,
+        SIMILARITY_FAMILY_WEIGHTS,
+        SIMILARITY_FEATURE_FAMILIES,
+        SIMILARITY_LENS_LABELS,
+        SIMILARITY_LENSES,
+        SIMILARITY_TRAIT_LABELS,
+    )
 
+    families = [
+        {
+            "family": family,
+            "label": label,
+            "weight": SIMILARITY_FAMILY_WEIGHTS[family],
+            "features": [
+                {"name": name, "label": SIMILARITY_TRAIT_LABELS.get(name, name)}
+                for name, owner in SIMILARITY_FEATURE_FAMILIES.items()
+                if owner == family
+            ],
+        }
+        for family, label in SIMILARITY_FAMILY_LABELS.items()
+    ]
     return templates.TemplateResponse(
         request,
         "similarity_methodology.html",
         {
             "request": request,
             "season": current_season(),
-            "page_title": "Statistical Profile Similarity — Methodology",
-            "similarity_features": SIMILARITY_FEATURE_COLUMNS,
+            "page_title": "Player Comps — Methodology",
+            "similarity_features": list(SIMILARITY_FEATURE_FAMILIES),
+            "similarity_families": families,
+            "similarity_lenses": [
+                {
+                    "label": SIMILARITY_LENS_LABELS[key],
+                    "families": [SIMILARITY_FAMILY_LABELS[item] for item in value],
+                }
+                for key, value in SIMILARITY_LENSES.items()
+            ],
         },
     )
 
 
-@app.get("/similarity-map", response_class=HTMLResponse)
-def similarity_map_page(
+@app.get("/comps", response_class=HTMLResponse)
+def comps_page(
     request: Request,
 ) -> HTMLResponse:
     context = {
         "request": request,
-        "page_title": "Statistical Profile Similarity",
+        "page_title": "Player Comps",
         "season": current_season(),
     }
     return templates.TemplateResponse(request, "similarity_map.html", context)
+
+
+@app.get("/similarity-map", response_class=RedirectResponse)
+def similarity_map_page(request: Request) -> RedirectResponse:
+    query = request.url.query
+    return RedirectResponse(
+        url="/comps" + (f"?{query}" if query else ""), status_code=307
+    )
 
 
 @app.get("/compare", response_class=HTMLResponse)

@@ -69,6 +69,97 @@ ABSENCE_MESSAGE = (
 )
 
 
+NUMBER_WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "couple of": 2,
+    "couple": 2,
+}
+# Vague counts use the same default as "recently": the last 10 appearances.
+VAGUE_GAME_COUNTS = ("few", "several", "handful of")
+MAX_RECENT_APPEARANCES = 82
+_COUNT = "|".join(
+    sorted((re.escape(word) for word in NUMBER_WORDS), key=len, reverse=True)
+)
+RECENT_GAMES_RE = re.compile(
+    r"\b(?:(?:over|in|across|during|for)\s+)?(?:(?:his|her|their|the)\s+)?"
+    r"(?:last|past|previous|latest|most\s+recent|recent)\s+"
+    r"(?:(?P<count>\d+|" + _COUNT + "|" + "|".join(VAGUE_GAME_COUNTS) + r")\s+)?"
+    r"(?P<unit>games?|appearances?|outings?)\b",
+    re.I,
+)
+TRAILING_WORD_RE = re.compile(
+    r"\b(past|last|preceding)\s+(?:(" + _COUNT + r")\s+)?(months?|weeks?|days?)\b",
+    re.I,
+)
+
+
+def _count(value: str | None, unit: str) -> int | None:
+    if value is None:
+        # "last game" means one; a bare "last games" is a vague recent window.
+        return 1 if not unit.lower().endswith("s") else 10
+    text = re.sub(r"\s+", " ", value.strip().lower())
+    if text.isdigit():
+        return int(text)
+    if text in VAGUE_GAME_COUNTS:
+        return 10
+    return NUMBER_WORDS.get(text)
+
+
+def extract_recent_games(question: str) -> tuple[str, int | None]:
+    """Find a "last N games" window (digits or words) and remove it.
+
+    The window always ends at the latest recorded appearance up to today, so
+    a question without dates still means the most recent games.
+    """
+    match = RECENT_GAMES_RE.search(question)
+    if not match:
+        return question, None
+    count = _count(match["count"], match["unit"])
+    if count is None or not 1 <= count <= MAX_RECENT_APPEARANCES:
+        raise SemanticError(
+            "clarification_required",
+            f"Please choose between 1 and {MAX_RECENT_APPEARANCES} recent games.",
+        )
+    return question[: match.start()] + question[match.end() :], count
+
+
+def normalize_trailing_words(question: str) -> str:
+    """Rewrite "past two weeks" as "past 2 weeks".
+
+    Bare "last week"/"past month" keep their existing calendar handling.
+    """
+
+    def replace_words(match: re.Match) -> str:
+        if match[2] is None:
+            return match[0]
+        count = NUMBER_WORDS[re.sub(r"\s+", " ", match[2].lower())]
+        return f"{match[1]} {count} {match[3]}"
+
+    return TRAILING_WORD_RE.sub(replace_words, question)
+
+
 def wants_overview(question):
     from app.agent.game_filters import extract_game_filters
     from app.agent.game_performance import wants_game_performance
@@ -104,7 +195,13 @@ def wants_overview(question):
         and not bool(
             re.search(
                 r"\b(fantasy|rank|top|compare|versus|vs|opponent|against|home|away|road|who|which|leaders?|led|best|most|highest|percentages?|game[ -]logs?|game[ -]by[ -]game)\b",
-                BASELINE_CLAUSE.sub("", original),
+                # "most recent N games" is a time window, not a ranking cue.
+                re.sub(
+                    r"\bmost\s+recent\b",
+                    "recent",
+                    BASELINE_CLAUSE.sub("", original),
+                    flags=re.I,
+                ),
                 re.I,
             )
         )
@@ -157,9 +254,9 @@ def overview_scope(
     from app.agent.time_defaults import resolve_time_defaults
 
     question, _, _ = resolve_time_defaults(question, today)
-    recent = bool(re.search(r"\blast 10 games\b", question, re.I))
-    if recent:
-        question = re.sub(r"\blast 10 games\b", "", question, flags=re.I)
+    question, recent_count = extract_recent_games(question)
+    recent = recent_count is not None
+    question = normalize_trailing_words(question)
     explicit = re.search(
         r"\bfrom (\d{4}-\d{2}-\d{2}) (?:to|through) (\d{4}-\d{2}-\d{2})\b",
         question,
@@ -368,7 +465,7 @@ def overview_scope(
             else {}
         ),
         comparison_intent=comparison,
-        recent_appearances=10 if recent else None,
+        recent_appearances=recent_count,
         first_appearances=2 if first else None,
         start=start,
         end=end,

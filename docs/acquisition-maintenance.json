@@ -105,6 +105,20 @@
       "reason": "Relocate manual runner to tests/manual, correct import roots, preserve scenario checks, and remove the old entry point.",
       "before_sha256": null,
       "after_sha256": "b6f7c9bfe4a1b4718139d50ff2094d275a71aac60c90d0ca1257bdbbf7429eb9"
+    },
+    {
+      "path": "tests/test_historical_seasons.py",
+      "kind": "correctness",
+      "reason": "Test-only: follow the retired Performance page by checking season-param stripping on /comps (formerly /similarity-map); redirect coverage for /performance is kept.",
+      "before_sha256": "0a0fc77a9f7b3f540791f3257b7177560c99ff590eb6bebc522232553c1eed7d",
+      "after_sha256": "b9bb56fdce33bab7472f7c53613718473ce23a2bafd7b8f8556dc10a4efc5e2e"
+    },
+    {
+      "path": "tests/test_incremental_pipeline.py",
+      "kind": "correctness",
+      "reason": "Test-only: translate the legacy similarity fixture to the weekly model's per-75 style columns and expect style_pts_per75 instead of the retired season_ts_pct in the feature-table schema; owner approved.",
+      "before_sha256": "843ee9c11be74424c564e692c133e1e699fb403cca3c75d82b2e162b4e0a8436",
+      "after_sha256": "401de858676a56f284cf428bf9b0b052cd78428d943e1f18a8155377ae6925a6"
     }
   ]
 }

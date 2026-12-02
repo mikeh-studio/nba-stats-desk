@@ -1280,43 +1280,184 @@ html:has(.metric-drawer[open]) { overflow:hidden; scrollbar-gutter:stable; }
 .ask-examples {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-top: 0.75rem;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
 }
 .ask-example {
   display: grid;
   align-content: start;
-  gap: 0.45rem;
-  min-height: 6.5rem;
-  padding: 0.9rem 1rem;
+  gap: 0.2rem;
+  padding: 0.6rem 0.8rem;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: transparent;
   color: var(--ink);
   text-align: left;
+  cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .ask-example:hover,
 .ask-example:focus-visible {
   border-color: var(--accent);
-  background: var(--surface-2);
+  background: var(--surface);
 }
 .ask-example-kind {
-  color: var(--accent);
-  font-size: 0.7rem;
+  color: var(--muted);
+  font-size: 0.66rem;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.ask-example-text {
-  font-size: 0.95rem;
-  line-height: 1.4;
+.ask-example:hover .ask-example-kind,
+.ask-example:focus-visible .ask-example-kind {
+  color: var(--accent);
 }
-@media (max-width: 900px) {
-  .ask-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ask-example-text {
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+/* Starters sit under the composer on a fresh chat: three suggested questions
+   and the "This week" strip, each one row of three. They go away once a
+   conversation starts (agent.js hides [data-agent-empty]). */
+.ask-starters {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: -0.4rem;
+}
+#chat-analysis:has([data-agent-empty][hidden]) [data-ask-starters] {
+  display: none;
+}
+
+/* "This week" strip: trending players and the biggest weekly role change. */
+.ask-highlights {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.4rem 0 0.75rem;
+}
+.ask-highlights[hidden] {
+  display: none;
+}
+.ask-highlights-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.ask-highlights-head h2 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ask-highlight-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.ask-highlight {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.ask-highlight:hover,
+.ask-highlight:focus-within {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.ask-highlight.is-role:hover,
+.ask-highlight.is-role:focus-within {
+  border-color: var(--gold);
+}
+.ask-highlight-action {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  flex: 1;
+  padding: 0.7rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ask-highlight-link {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.65rem;
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-decoration: none;
+}
+.ask-highlight-link:hover,
+.ask-highlight-link:focus-visible {
+  color: var(--highlight);
+  text-decoration: underline;
+}
+.ask-highlight.is-role .ask-highlight-link:hover,
+.ask-highlight.is-role .ask-highlight-link:focus-visible {
+  color: var(--gold);
+}
+.ask-highlight-skeleton {
+  min-height: 5.1rem;
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background-size: 200% 100%;
+  animation: ask-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes ask-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.ask-highlight-avatar {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+.ask-highlight-text {
+  display: grid;
+  gap: 0.05rem;
+  min-width: 0;
+}
+.ask-highlight-text strong,
+.ask-highlight-text .meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-highlight-kind {
+  color: var(--success);
+  font-size: 0.66rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding-right: 4rem;
+}
+.ask-highlight.is-role .ask-highlight-kind {
+  color: var(--gold);
+}
+.ask-highlight-headline {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.question-composer textarea.is-drafted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(240, 78, 35, 0.25);
+}
+@media (max-width: 720px) {
+  .ask-examples,
+  .ask-highlight-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .ask-examples { grid-template-columns: 1fr; }
   .ask-example { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-highlight-skeleton { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ask-example { transition: none; }

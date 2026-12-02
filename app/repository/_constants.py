@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import sqrt
 from typing import Any, Literal
 
 from google.cloud import bigquery
@@ -118,7 +119,83 @@ COMPARE_FOCUS_CONFIG: dict[CompareFocus, dict[str, Any]] = {
 }
 
 SIMILARITY_RESULT_LIMIT = 6
-SIMILARITY_FEATURE_COLUMNS = [
+# Mirrors dags/player_similarity_model.py (kept in sync by tests). Weekly style
+# features grouped into families; each family contributes its weight to a
+# player's squared vector length regardless of how many columns it has.
+SIMILARITY_FEATURE_FAMILIES: dict[str, str] = {
+    "style_pts_per75": "scoring_load",
+    "style_fga_per75": "scoring_load",
+    "style_fta_per75": "scoring_load",
+    "style_usage_share": "scoring_load",
+    "style_fg3a_rate": "shot_diet",
+    "shot_rim_rate": "shot_diet",
+    "shot_paint_non_ra_rate": "shot_diet",
+    "shot_midrange_rate": "shot_diet",
+    "shot_corner3_rate": "shot_diet",
+    "shot_above_break3_rate": "shot_diet",
+    "style_ast_per75": "creation",
+    "style_ast_share": "creation",
+    "style_tov_per75": "creation",
+    "style_oreb_per75": "interior",
+    "style_dreb_per75": "interior",
+    "style_blk_per75": "interior",
+    "style_stl_per75": "defense_activity",
+    "style_pf_per75": "defense_activity",
+    "height_inches": "size",
+    "weight_lbs": "size",
+    "wingspan_inches": "size",
+    "style_minutes_per_game": "role",
+}
+SIMILARITY_FEATURE_COLUMNS = list(SIMILARITY_FEATURE_FAMILIES)
+SIMILARITY_FAMILY_WEIGHTS: dict[str, float] = {
+    "scoring_load": 1.0,
+    "shot_diet": 1.0,
+    "creation": 1.0,
+    "interior": 1.0,
+    "defense_activity": 0.6,
+    "size": 0.8,
+    "role": 0.4,
+}
+SIMILARITY_FAMILY_LABELS: dict[str, str] = {
+    "scoring_load": "Scoring load",
+    "shot_diet": "Shot diet",
+    "creation": "Creation",
+    "interior": "Interior",
+    "defense_activity": "Defensive activity",
+    "size": "Size",
+    "role": "Role size",
+}
+SIMILARITY_LENSES: dict[str, tuple[str, ...]] = {
+    "overall": tuple(SIMILARITY_FAMILY_WEIGHTS),
+    "scoring": ("scoring_load", "shot_diet"),
+    "creation": ("creation", "role"),
+    "interior": ("interior", "defense_activity"),
+    "size": ("size",),
+}
+SIMILARITY_LENS_LABELS: dict[str, str] = {
+    "overall": "Overall",
+    "scoring": "Scoring & shot diet",
+    "creation": "Creation",
+    "interior": "Interior & defense",
+    "size": "Size",
+}
+
+
+def _family_feature_weights() -> dict[str, float]:
+    sizes: dict[str, int] = {}
+    for family in SIMILARITY_FEATURE_FAMILIES.values():
+        sizes[family] = sizes.get(family, 0) + 1
+    return {
+        name: round(sqrt(SIMILARITY_FAMILY_WEIGHTS[family] / sizes[family]), 6)
+        for name, family in SIMILARITY_FEATURE_FAMILIES.items()
+    }
+
+
+SIMILARITY_FEATURE_WEIGHTS: dict[str, float] = _family_feature_weights()
+
+# Rows published before the weekly style model carry these equal-weight
+# columns instead; serving falls back to them until the next model run.
+LEGACY_SIMILARITY_FEATURE_COLUMNS = [
     "season_avg_pts",
     "season_avg_fga",
     "season_fg_pct",
@@ -169,11 +246,21 @@ SIMILARITY_FEATURE_COLUMNS = [
     "second_half_ts_delta",
 ]
 
-SIMILARITY_FEATURE_WEIGHTS: dict[str, float] = {
-    feature_name: 1.0 for feature_name in SIMILARITY_FEATURE_COLUMNS
-}
-
 SIMILARITY_TRAIT_LABELS: dict[str, str] = {
+    "style_pts_per75": "scoring volume",
+    "style_fga_per75": "shot volume",
+    "style_fta_per75": "free-throw pressure",
+    "style_usage_share": "usage share",
+    "style_fg3a_rate": "three-point diet",
+    "style_ast_per75": "playmaking",
+    "style_ast_share": "assist share",
+    "style_tov_per75": "creation load",
+    "style_oreb_per75": "offensive rebounding",
+    "style_dreb_per75": "defensive rebounding",
+    "style_blk_per75": "rim protection",
+    "style_stl_per75": "steals pressure",
+    "style_pf_per75": "foul rate",
+    "style_minutes_per_game": "minutes load",
     "season_avg_pts": "scoring volume",
     "season_avg_fga": "shot volume",
     "season_fg_pct": "field-goal efficiency",

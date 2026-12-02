@@ -309,8 +309,9 @@ for (const width of [1280, 390, 320]) {
     const emptyQueryBox = await page.locator('[data-ask-composer]').boundingBox();
     expect(emptyBox.y + emptyBox.height).toBeLessThanOrEqual(emptyQueryBox.y + 1);
     await submit(page, c.turns[0].question);
-    await expect(page.locator('.nav-tabs a')).toHaveCount(5);
-    await expect(page.locator('.nav-tabs a')).toHaveText(['ASK', 'PERFORMANCE', 'TRENDING', 'PLAYERS', 'PROFILES']);
+    // Players open from the header search; Performance only shows in publication mode.
+    await expect(page.locator('.nav-tabs a')).toHaveCount(2);
+    await expect(page.locator('.nav-tabs a')).toHaveText(['ASK', 'COMPS']);
     const brand = await page.locator('.brand-lockup').boundingBox();
     const search = await page.locator('.nav-player-search').boundingBox();
     const tabs = await page.locator('.chat-tab-strip').boundingBox();
@@ -389,12 +390,12 @@ test('recent statistical comparison shows assumptions and actual last-five value
 test('methodology page explains the feature set, scoring and model selection', async ({page}) => {
   await page.goto('/similarity-methodology');
   await expect(page.getByRole('heading',{name:'Statistical Profile Similarity',exact:true})).toBeVisible();
-  await expect(page.getByText('Inspect all 48 configured input fields')).toBeVisible();
+  await expect(page.getByText('Inspect all 22 configured input fields')).toBeVisible();
   await expect(page.getByRole('heading',{name:'Why these grouping models?'})).toBeVisible();
   await expect(page.getByText('55% normalized silhouette score, 25% group balance and 20% assigned-player coverage')).toBeVisible();
-  await page.getByRole('link',{name:'Explore statistical profiles'}).click();
-  await expect(page.getByRole('heading',{name:'Statistical Profile Similarity',exact:true})).toBeVisible();
-  await expect(page.getByRole('link',{name:'Features, scoring and model selection explained'})).toBeVisible();
+  await page.getByRole('link',{name:'Explore player comps'}).click();
+  await expect(page.getByRole('heading',{name:'Player Comps',exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Features, weights and models explained'})).toBeVisible();
 });
 
 test('known nonparticipation is explained without fabricated Finals statistics', async ({page}) => {
