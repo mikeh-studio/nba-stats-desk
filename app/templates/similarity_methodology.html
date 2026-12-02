@@ -4,31 +4,36 @@
   <div class="eyebrow">How the comparison works</div>
   <h1>Statistical Profile Similarity</h1>
   <p class="subhead">Find players with comparable measured profiles. A close match does not establish the same playing style, skill level, defensive impact or future performance.</p>
-  <a class="button secondary" href="/similarity-map?season={{ season }}">Explore statistical profiles</a>
+  <a class="button secondary" href="/comps?season={{ season }}">Explore player comps</a>
 </section>
 <div class="stack">
   <section class="card"><h2>Two comparisons, two different questions</h2>
-    <p><strong>Published season profile:</strong> which players are close across {{ similarity_features|length }} season, recent-performance, shooting, contribution and available physical features?</p>
+    <p><strong>Published season profile:</strong> which players play a similar style, measured by {{ similarity_features|length }} per-75-possession, shot-diet, size and role features?</p>
     <p><strong>Recent appearances in Ask:</strong> who has similar per-game production over their own last five appearances? When no metrics are specified, Ask uses points, rebounds and assists. You can request a subset of these metrics and windows of 2–20 appearances.</p>
     <p class="meta">These comparisons use different inputs and score definitions. Their scores cannot be compared with each other.</p>
   </section>
+  <section class="card"><h2>Weekly updates</h2>
+    <p>The profile model updates once a week. Each update counts games through the previous Sunday (a Monday cutoff), so every refresh during the week reproduces the same profiles and the page shows one "updated" date until the next cutoff. The operator can switch to a two-week cadence.</p>
+    <p>Box-score features use only games before the cutoff. Shot-location shares and physical measurements come from season-level sources and reflect the latest available pull.</p>
+    <p>Each update also rebuilds last update's profile and places it on the new map, which shows how far a player's role moved and which comps are new this week. Movement only reflects box-score changes between cutoffs.</p>
+  </section>
   <section class="card"><h2>What goes into the published profile?</h2>
-    <p>The hand-specified feature set summarizes production, shot choices, team involvement, recent changes and available physical context. Feature weights are not learned from scouting labels or a playing-style ground truth.</p>
-    <div class="table-scroll"><table class="data-table"><thead><tr><th>Feature group</th><th>Measured inputs</th></tr></thead><tbody>
-      <tr><td>Season production</td><td>Points, shot attempts, rebounds, assists, steals, blocks, made threes, turnovers and minutes per game.</td></tr>
-      <tr><td>Shooting and ball handling</td><td>Field-goal percentage, true shooting, three-point and free-throw attempt rates, assist-to-turnover ratio.</td></tr>
-      <tr><td>Shot locations</td><td>Attempt shares at the rim, paint, midrange, corner three and above-the-break three; rim and corner-three field-goal percentages.</td></tr>
-      <tr><td>Team contribution</td><td>Shares of team points, attempts, assists, turnovers, rebounds, steals and blocks, plus combined offense and defensive-event contribution measures.</td></tr>
-      <tr><td>Recent form and changes</td><td>Recent box-score averages and scoring shares, minutes change, and first-half versus second-half scoring, minutes and true-shooting changes. Recent inputs prefer ten appearances with documented fallbacks.</td></tr>
-      <tr><td>Physical and career attributes</td><td>Height, weight, wingspan and experience where available.</td></tr>
+    <p>The profile describes <strong>how</strong> a player plays, not how well: shooting percentages, recent form, first-half/second-half trends and experience are deliberately left out. Rates are per 75 estimated on-court possessions so minutes and pace do not decide the match.</p>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>Family</th><th>Weight</th><th>Measured inputs</th></tr></thead><tbody>
+      {% for family in similarity_families %}<tr><td>{{ family.label }}</td><td>{{ family.weight }}</td><td>{% for feature in family.features %}{{ feature.label }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+      {% endfor %}
     </tbody></table></div>
+    <p>Each family adds its weight to a player's profile regardless of how many columns it has, so six shot-location shares do not outvote three creation measures. Weights are hand-set, not learned from scouting labels.</p>
     <details><summary>Inspect all {{ similarity_features|length }} configured input fields</summary><ul>{% for feature in similarity_features %}<li>{{ feature }}</li>{% endfor %}</ul></details>
-    <p>These are measured proxies. Free-throw attempt rate does not directly measure rim pressure; blocks do not measure total defensive ability; weight does not measure strength. Movement, dribble patterns, screening and defensive assignments are not directly measured.</p>
+    <p>These are measured proxies. Free-throw rate does not directly measure rim pressure; blocks do not measure total defensive ability; weight does not measure strength. Possessions are estimated from box scores. Movement, dribble patterns, screening, play types and defensive assignments are not directly measured.</p>
   </section>
   <section class="card"><h2>How published matches are ranked</h2>
-    <ol><li>Build one profile per player and season. Profiles with fewer than five appearances are excluded; five to nine are marked as a limited sample.</li><li>Standardize each feature and use equal weights per feature. Correlated inputs and larger feature families can still have more combined influence.</li><li>Normalize the vectors to unit length, then rank same-season players by Euclidean distance. The displayed score is <strong>1 / (1 + distance)</strong>; higher means closer.</li></ol>
+    <ol><li>Build one profile per player from games before the weekly cutoff. Profiles with fewer than five games are excluded; five to nine are marked as a limited sample.</li><li>Early-season rates are pulled toward the league median until a player has enough minutes (or shot attempts for shot-location shares): value × n / (n + k) + median × k / (n + k), with k = 300 minutes or 80 attempts.</li><li>Standardize each feature, apply the family weights and normalize each profile to unit length, then rank same-season players by Euclidean distance. The displayed score is <strong>1 / (1 + distance)</strong>; higher means closer.</li></ol>
     <p>For nonzero unit vectors, this gives the same neighbor order as cosine similarity, but the displayed score is not raw cosine similarity or a probability.</p>
-    <p>Missing values reaching the trainer are median-imputed; entirely missing columns become zero. Some upstream inputs are already zero-filled. Configured features therefore do not guarantee complete observations. This can affect match quality.</p>
+    <p>Comp Orbit lenses re-score matches on a subset of families:
+      {% for lens in similarity_lenses %}<strong>{{ lens.label }}</strong> ({{ lens.families|join(", ") }}){% if not loop.last %}; {% endif %}{% endfor %}.
+      Non-overall lenses and per-family "why they match" bars use family-weighted root-mean-square standardized distance (<strong>1 / (1 + distance)</strong>) to preserve magnitude differences like size and minutes load.</p>
+    <p>Missing values reaching the trainer are median-imputed; entirely missing columns become zero. This can affect match quality.</p>
   </section>
   <section class="card"><h2>Why these grouping models?</h2>
     <p>Grouping supplies the descriptive archetype labels and map colors. It is separate from ranking nearest statistical profiles.</p>
@@ -38,8 +43,9 @@
       <tr><td>Hierarchical clustering</td><td>An alternative grouping structure for comparing how stable the profile families are.</td></tr>
       <tr><td>HDBSCAN</td><td>Density-based groups that can leave unusual profiles unclassified.</td></tr>
     </tbody></table></div>
+    <p>Archetype blends describe each player as a mix of the selected model's groups. Shares come from a softmax over distances to every group center, calibrated so a typical player reads about 70/30 between their own group and the nearest alternative. Blends below 8% are hidden. Roles form a continuum, so a blend is often more honest than one label.</p>
     <p>The current selection rule maximizes a composite of <strong>55% normalized silhouette score, 25% group balance and 20% assigned-player coverage</strong>, with a fixed tie order. These are internal grouping diagnostics, not human scouting validation or predictive accuracy. Model selection can change with the published data.</p>
-    <p>The 3D view uses PCA for a reproducible projection. Map distance is approximate; changing the grouping model changes labels and colors, not the underlying player coordinates or nearest-neighbor features.</p>
+    <p>The League Galaxy uses PCA for a reproducible projection, with each axis's sign pinned so weekly refits keep the same orientation. Its center is the league-average profile: direction shows the kind of player, distance shows how specialized the style is, and shells mark the typical (median) and specialist (top 10%) distances. Center lines are labeled by the features at each end, and the optional compass shows the direction in which each feature family increases. Map distance is approximate; the page reports how many of each player's top-10 matches stay among their top-10 map neighbors (and the trustworthiness score) so you can judge it. Changing the grouping model changes labels and colors, not the player coordinates or nearest-neighbor features.</p>
   </section>
   <section class="card"><h2>How recent-appearance comparisons work</h2>
     <p>Ask averages the selected metrics over each player's own last N recorded appearances in the requested season and phase, defaulting to regular season. The displayed sample dates may differ between players.</p>

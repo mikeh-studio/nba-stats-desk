@@ -131,11 +131,11 @@ def test_request_seasons_are_isolated_and_validated(monkeypatch):
         assert client.get("/api/rankings?season=2022-23").status_code == 422
         assert client.get("/api/rankings").json()["season"] == DEFAULT_SEASON
         assert current_season() == DEFAULT_SEASON
-        page = client.get("/performance?season=2023-24")
+        page = client.get("/comps?season=2023-24")
         assert page.status_code == 200
-        assert page.url.path == "/performance" and not page.url.query
+        assert page.url.path == "/comps" and not page.url.query
         assert "data-season-selector" not in page.text
-        for path in ("ask", "players", "performance", "what-changed", "similarity-map"):
+        for path in ("ask", "players", "performance", "what-changed", "comps"):
             redirect = client.get(
                 f"/{path}?season=2024-25&keep=value", follow_redirects=False
             )

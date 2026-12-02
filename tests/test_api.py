@@ -1547,10 +1547,17 @@ def test_ask_page_smoke() -> None:
     assert "Claude (Anthropic)" in response.text
     assert '<a class="brand-title" href="/ask">NBA Stats Desk</a>' in response.text
     assert ">ASK</a>" in response.text
-    assert ">PLAYERS</a>" in response.text
-    assert ">TRENDING</a>" in response.text
-    assert ">PERFORMANCE</a>" in response.text
-    assert ">PROFILES</a>" in response.text
+    # Trimmed navigation: Ask and Comps; players stay reachable through search.
+    assert ">ASK</a>" in response.text
+    assert ">COMPS</a>" in response.text
+    for retired in (
+        ">PLAYERS</a>",
+        ">TRENDING</a>",
+        ">PERFORMANCE</a>",
+        ">PROFILES</a>",
+    ):
+        assert retired not in response.text
+    assert "data-player-search-form" in response.text
     assert ">COMPARE</a>" not in response.text
     assert ">RESEARCH</a>" not in response.text
     assert ">Dashboard</a>" not in response.text
@@ -2539,11 +2546,29 @@ def test_api_player_game_log_404() -> None:
     assert response.status_code == 404
 
 
-def test_performance_page_smoke() -> None:
+def test_performance_page_redirects_to_ask_outside_publication_mode() -> None:
     client = build_client()
-    response = client.get("/performance")
+    for route, location in (
+        ("/performance", "/ask"),
+        ("/performance?player_id=7", "/ask?player_id=7"),
+        ("/what-changed", "/ask"),
+    ):
+        response = client.get(route, follow_redirects=False)
+        assert response.status_code == 307, route
+        assert response.headers["location"] == location
+
+
+def test_performance_page_smoke() -> None:
+    # The verified-publication workflow keeps its Performance view and tab.
+    client = build_client()
+    app.state.production_publication_enabled = True
+    try:
+        response = client.get("/performance")
+    finally:
+        app.state.production_publication_enabled = False
 
     assert response.status_code == 200
+    assert ">PERFORMANCE</a>" in response.text
     assert "Performance" in response.text
     assert "/static/performance.js" in response.text
     assert f"performance.js?v={STATIC_VERSION}" in response.text
@@ -2794,7 +2819,7 @@ def test_visualize_page_smoke() -> None:
     response = client.get("/visualize", follow_redirects=False)
 
     assert response.status_code == 307
-    assert response.headers["location"] == "/performance"
+    assert response.headers["location"] == "/ask"
 
 
 def test_visualize_page_with_player_id() -> None:
@@ -2802,7 +2827,7 @@ def test_visualize_page_with_player_id() -> None:
     response = client.get("/visualize?player_id=7", follow_redirects=False)
 
     assert response.status_code == 307
-    assert response.headers["location"] == "/performance"
+    assert response.headers["location"] == "/ask?player_id=7"
 
 
 def test_api_similarity_map_returns_players_and_archetypes() -> None:
@@ -2826,10 +2851,14 @@ def test_api_similarity_map_returns_players_and_archetypes() -> None:
 
 def test_similarity_map_page_smoke() -> None:
     client = build_client()
-    response = client.get("/similarity-map")
+    legacy = client.get("/similarity-map?player=7", follow_redirects=False)
+    assert legacy.status_code == 307
+    assert legacy.headers["location"] == "/comps?player=7"
+    response = client.get("/comps")
 
     assert response.status_code == 200
-    assert "Statistical Profile Similarity" in response.text
+    assert "Player Comps" in response.text
+    assert '<a href="/comps" title="Player Comps" class="is-active"' in response.text
     assert f"/static/similarity_map.js?v={STATIC_VERSION}" in response.text
     head_html, body_html = response.text.split("</head>", 1)
     assert f"/static/similarity_map.css?v={STATIC_VERSION}" in head_html
@@ -2872,9 +2901,26 @@ def test_similarity_map_page_has_search_and_panel() -> None:
     response = client.get("/similarity-map")
 
     assert response.status_code == 200
-    assert 'id="map-search-input"' in response.text
-    assert 'id="map-panel"' in response.text
-    assert "nearest matches in the full feature space" in response.text
+    text = response.text
+    assert 'id="map-search-input"' in text
+    # Comp Orbit is the default view; League Galaxy keeps the map panel.
+    assert 'id="view-orbit"' in text and 'id="orbit-plot"' in text
+    assert 'id="orbit-lenses"' in text and 'id="orbit-why"' in text
+    assert 'id="view-galaxy"' in text and 'id="similarity-plot"' in text
+    assert 'id="similarity-status"' in text
+    assert "Ranked by full-profile similarity, not map distance" in text
+    assert f"/static/similarity_map.js?v={STATIC_VERSION}" in text
+
+
+def test_similarity_methodology_page_lists_weekly_families_and_lenses() -> None:
+    client = build_client()
+    response = client.get("/similarity-methodology")
+
+    assert response.status_code == 200
+    assert "Weekly updates" in response.text
+    assert "Shot diet" in response.text and "Creation" in response.text
+    assert "Scoring &amp; shot diet" in response.text
+    assert "season_ts_pct" not in response.text
 
 
 class WhatChangedRepository(FakeRepository):
@@ -2889,12 +2935,9 @@ class WhatChangedRepository(FakeRepository):
 def test_what_changed_page_and_parameterized_cached_endpoint():
     repo = WhatChangedRepository()
     client = build_client(repo)
-    page = client.get("/what-changed")
-    assert page.status_code == 200
-    assert "Trending" in page.text
-    assert f"what_changed.js?v={STATIC_VERSION}" in page.text
-    assert "Top performers" in page.text
-    assert "DNP-CD" in page.text
+    page = client.get("/what-changed", follow_redirects=False)
+    assert page.status_code == 307
+    assert page.headers["location"] == "/ask"
     response = client.get(
         "/api/what-changed?period=week&season_type=Playoffs&as_of=2026-06-14"
     )
@@ -3112,9 +3155,7 @@ def test_pages_keep_meta_and_stylesheets_in_head_and_fragment_clean() -> None:
     client = build_client()
     page_stylesheets = {
         "/ask": ("/static/base.css", "/static/ask.css"),
-        "/performance": ("/static/base.css", "/static/performance.css"),
-        "/what-changed": ("/static/base.css", "/static/what_changed.css"),
-        "/similarity-map": ("/static/base.css", "/static/similarity_map.css"),
+        "/comps": ("/static/base.css", "/static/similarity_map.css"),
         "/compare?player_a_id=7&player_b_id=8": (
             "/static/base.css",
             "/static/compare.css",
@@ -3146,11 +3187,10 @@ def test_navigation_wayfinding_and_unified_filter_bars() -> None:
     for route in ("/players", "/players/7", "/research"):
         response = client.get(route)
         assert response.status_code == 200
-        assert (
-            '<a href="/players" class="is-active" aria-current="page">PLAYERS</a>'
-            in response.text
-        )
-    for route in ("/performance", "/what-changed", "/similarity-map"):
+        # Players are reached through the header search, not a nav tab.
+        assert ">PLAYERS</a>" not in response.text
+        assert "data-player-search-form" in response.text
+    for route in ("/comps",):
         response = client.get(route)
         assert response.status_code == 200
         assert 'class="filter-bar ' in response.text

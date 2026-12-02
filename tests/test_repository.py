@@ -39,15 +39,24 @@ def _build_repository() -> BigQueryWarehouseRepository:
 
 def test_weighted_similarity_vector_l2_normalizes_components() -> None:
     row = {f"norm_{feature_name}": 0.0 for feature_name in SIMILARITY_FEATURE_COLUMNS}
-    row["norm_season_avg_pts"] = 3.0
-    row["norm_season_avg_reb"] = 4.0
+    row["norm_style_pts_per75"] = 3.0
+    row["norm_style_dreb_per75"] = 4.0
 
     vector = _weighted_similarity_vector(row)
 
     squared_norm = sum(component**2 for component in vector.values())
     assert round(squared_norm, 6) == 1.0
-    assert vector["season_avg_pts"] > 0
-    assert vector["season_avg_reb"] > 0
+    assert vector["style_pts_per75"] > 0
+    assert vector["style_dreb_per75"] > 0
+
+
+def test_weighted_similarity_vector_scores_legacy_rows_on_legacy_columns() -> None:
+    row = {"norm_season_avg_pts": 3.0, "norm_season_avg_reb": 4.0}
+
+    vector = _weighted_similarity_vector(row)
+
+    assert vector["season_avg_pts"] == pytest.approx(0.6)
+    assert vector["season_avg_reb"] == pytest.approx(0.8)
 
 
 def test_build_freshness_payload_fresh() -> None:
@@ -1615,7 +1624,11 @@ def test_get_similarity_map_decorates_rows_and_summarizes(monkeypatch) -> None:
         # Axis metadata is fetched in a separate, guarded query.
         if "projection_axes" in sql and "proj_x" not in sql:
             return [{"projection_axes": axes_json}]
+        # Run-level evaluation JSON is read once, not with every player row.
+        if "SELECT model_evaluation_json" in sql:
+            return []
         assert "proj_x" in sql
+        assert "EXCEPT (model_evaluation_json)" in sql
         assert "sample_status IN ('ready', 'limited_sample')" in sql
         return [
             {

@@ -12,6 +12,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dags"))
 
 import player_similarity_model as model
 
+# Label rules read the weekly style features; these fixtures were written with
+# the earlier box-score names, so translate them (keeping the strongest signal).
+LEGACY_TO_STYLE = {
+    "season_avg_pts": "style_pts_per75",
+    "recent_pts": "style_pts_per75",
+    "season_avg_fga": "style_fga_per75",
+    "season_avg_ast": "style_ast_per75",
+    "recent_ast": "style_ast_per75",
+    "team_ast_contribution_rate": "style_ast_share",
+    "team_fga_contribution_rate": "style_usage_share",
+    "team_points_contribution_rate": "style_usage_share",
+    "team_offense_contribution_rate": "style_usage_share",
+    "recent_points_share_of_team": "style_usage_share",
+    "recent_points_share_of_game": "style_usage_share",
+    "season_fg3a_rate": "style_fg3a_rate",
+    "season_avg_fg3m": "style_fg3a_rate",
+    "recent_fg3m": "style_fg3a_rate",
+    "season_avg_reb": "style_dreb_per75",
+    "recent_reb": "style_dreb_per75",
+    "team_reb_contribution_rate": "style_dreb_per75",
+    "season_avg_blk": "style_blk_per75",
+    "recent_blk": "style_blk_per75",
+    "team_blk_contribution_rate": "style_blk_per75",
+    "season_avg_stl": "style_stl_per75",
+    "recent_stl": "style_stl_per75",
+    "team_stl_contribution_rate": "style_stl_per75",
+    "team_defense_contribution_rate": "style_stl_per75",
+}
+
+
+def _style(values: dict) -> dict:
+    translated: dict = {}
+    for name, value in values.items():
+        target = LEGACY_TO_STYLE.get(name, name)
+        if target in translated and isinstance(value, (int, float)):
+            translated[target] = max(translated[target], value)
+        else:
+            translated[target] = value
+    return translated
+
 
 def _feature_row(
     player_id: int,
@@ -116,6 +156,32 @@ def _feature_row(
             "second_half_pts_delta": second_half_pts_delta,
             "second_half_min_delta": second_half_min_delta,
             "second_half_ts_delta": second_half_ts_delta,
+        }
+    )
+    # Weekly style profile (per 75 possessions) used by the current model.
+    row.update(
+        {
+            "style_games": 24,
+            "style_minutes_total": 24 * (30 + usage * 10),
+            "shot_location_fga": fga * 24,
+            "style_pts_per75": pts * 1.1,
+            "style_fga_per75": fga * 1.1,
+            "style_fta_per75": fga * fta_rate * 1.1,
+            "style_usage_share": team_fga_share
+            if team_fga_share is not None
+            else usage,
+            "style_fg3a_rate": fg3a_rate,
+            "style_ast_per75": ast * 1.1,
+            "style_ast_share": team_ast_share
+            if team_ast_share is not None
+            else min(ast / 28.0, 0.45),
+            "style_tov_per75": max(ast / 3.0, 0.4) * 1.1,
+            "style_oreb_per75": reb * 0.25,
+            "style_dreb_per75": reb * 0.75,
+            "style_blk_per75": blk * 1.1,
+            "style_stl_per75": stl * 1.1,
+            "style_pf_per75": 2.5,
+            "style_minutes_per_game": 30 + usage * 10,
         }
     )
     return row
@@ -229,18 +295,32 @@ def test_train_player_similarity_model_returns_diagnostics_and_new_style_feature
     )
     assert result.diagnostics["feature_scaler"] == model.FEATURE_SCALER
     assert result.diagnostics["kmeans_n_init"] == model.KMEANS_N_INIT
-    assert "season_ts_pct" in result.diagnostics["feature_columns"]
-    assert "shot_rim_rate" in result.diagnostics["feature_columns"]
-    assert "height_inches" in result.diagnostics["feature_columns"]
-    assert "wingspan_inches" in result.diagnostics["feature_columns"]
-    assert "second_half_pts_delta" in result.diagnostics["feature_columns"]
+    features = result.diagnostics["feature_columns"]
+    # Style features describe how a player plays, not how well or how lately.
+    for expected in (
+        "style_pts_per75",
+        "style_fg3a_rate",
+        "shot_rim_rate",
+        "height_inches",
+        "wingspan_inches",
+    ):
+        assert expected in features
+    for excluded in (
+        "season_ts_pct",
+        "season_fg_pct",
+        "shot_rim_fg_pct",
+        "recent_pts",
+        "second_half_pts_delta",
+        "season_exp",
+    ):
+        assert excluded not in features
+    assert result.diagnostics["feature_weighting"] == "family_weighted"
     assert result.features["player_id"].tolist() == [1, 2, 3, 4, 5, 6]
-    assert "norm_season_ts_pct" in result.features.columns
-    assert "norm_season_fg3a_rate" in result.features.columns
+    assert "norm_style_pts_per75" in result.features.columns
+    assert "norm_style_fg3a_rate" in result.features.columns
     assert "norm_shot_rim_rate" in result.features.columns
     assert "norm_height_inches" in result.features.columns
     assert "norm_wingspan_inches" in result.features.columns
-    assert "norm_second_half_pts_delta" in result.features.columns
     assert "team_offense_contribution_rank" in result.features.columns
     assert "team_defense_contribution_rank" in result.archetypes.columns
     assert result.features["top_traits"].str.len().gt(0).all()
@@ -300,18 +380,20 @@ def test_train_player_similarity_model_enforces_cluster_floor_when_supported():
 
 def test_label_cluster_requires_team_offensive_context_for_primary_creator():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.8,
-            "season_avg_fga": 0.8,
-            "season_avg_ast": 0.8,
-            "recent_points_share_of_team": 0.2,
-            "team_points_contribution_rate": 0.1,
-            "team_fga_contribution_rate": 0.1,
-            "team_ast_contribution_rate": 0.1,
-            "team_offense_contribution_rate": 0.1,
-            "season_ast_to_tov": 0.2,
-            "season_fta_rate": 0.2,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.8,
+                "season_avg_fga": 0.8,
+                "season_avg_ast": 0.8,
+                "recent_points_share_of_team": 0.2,
+                "team_points_contribution_rate": 0.1,
+                "team_fga_contribution_rate": 0.1,
+                "team_ast_contribution_rate": 0.1,
+                "team_offense_contribution_rate": 0.1,
+                "season_ast_to_tov": 0.2,
+                "season_fta_rate": 0.2,
+            }
+        )
     )
 
     assert label != "Primary Creator"
@@ -319,17 +401,19 @@ def test_label_cluster_requires_team_offensive_context_for_primary_creator():
 
 def test_label_cluster_uses_team_offensive_ownership_for_primary_creator():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.8,
-            "season_avg_fga": 0.7,
-            "season_avg_ast": 0.8,
-            "recent_points_share_of_team": 0.6,
-            "team_points_contribution_rate": 0.75,
-            "team_fga_contribution_rate": 0.7,
-            "team_ast_contribution_rate": 0.8,
-            "team_offense_contribution_rate": 0.85,
-            "season_ast_to_tov": 0.2,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.8,
+                "season_avg_fga": 0.7,
+                "season_avg_ast": 0.8,
+                "recent_points_share_of_team": 0.6,
+                "team_points_contribution_rate": 0.75,
+                "team_fga_contribution_rate": 0.7,
+                "team_ast_contribution_rate": 0.8,
+                "team_offense_contribution_rate": 0.85,
+                "season_ast_to_tov": 0.2,
+            }
+        )
     )
 
     assert label == "Primary Creator"
@@ -383,9 +467,12 @@ def test_train_player_similarity_model_is_deterministic_after_input_shuffle():
         "archetype_id",
         "archetype_label",
         "top_traits",
-        "norm_season_ts_pct",
-        "norm_season_fg3a_rate",
-        "norm_recent_points_share_of_team",
+        "norm_style_pts_per75",
+        "norm_style_fg3a_rate",
+        "norm_style_usage_share",
+        "proj_x",
+        "proj_y",
+        "proj_z",
     ]
     pd.testing.assert_frame_equal(
         first[compare_columns].reset_index(drop=True),
@@ -396,20 +483,22 @@ def test_train_player_similarity_model_is_deterministic_after_input_shuffle():
 
 def test_label_cluster_prefers_interior_profile_before_scoring_guard():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.8,
-            "season_avg_fga": 0.7,
-            "season_avg_fg3m": -0.3,
-            "season_fg3a_rate": -0.4,
-            "season_fta_rate": 0.2,
-            "season_ts_pct": 0.1,
-            "season_avg_reb": 1.1,
-            "season_avg_ast": -0.2,
-            "season_avg_stl": 0.0,
-            "season_avg_blk": 1.2,
-            "recent_points_share_of_team": 0.6,
-            "season_ast_to_tov": -0.1,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.8,
+                "season_avg_fga": 0.7,
+                "season_avg_fg3m": -0.3,
+                "season_fg3a_rate": -0.4,
+                "season_fta_rate": 0.2,
+                "season_ts_pct": 0.1,
+                "season_avg_reb": 1.1,
+                "season_avg_ast": -0.2,
+                "season_avg_stl": 0.0,
+                "season_avg_blk": 1.2,
+                "recent_points_share_of_team": 0.6,
+                "season_ast_to_tov": -0.1,
+            }
+        )
     )
 
     assert label == "Interior Big"
@@ -417,23 +506,25 @@ def test_label_cluster_prefers_interior_profile_before_scoring_guard():
 
 def test_label_cluster_uses_physical_size_as_interior_context():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.0,
-            "season_avg_fga": 0.0,
-            "season_avg_fg3m": -0.4,
-            "season_fg3a_rate": -0.5,
-            "season_fta_rate": 0.0,
-            "season_ts_pct": 0.0,
-            "season_avg_reb": 0.1,
-            "season_avg_ast": -0.2,
-            "season_avg_stl": 0.0,
-            "season_avg_blk": 0.2,
-            "height_inches": 1.5,
-            "weight_lbs": 1.2,
-            "wingspan_inches": 1.4,
-            "recent_points_share_of_team": 0.0,
-            "season_ast_to_tov": -0.1,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.0,
+                "season_avg_fga": 0.0,
+                "season_avg_fg3m": -0.4,
+                "season_fg3a_rate": -0.5,
+                "season_fta_rate": 0.0,
+                "season_ts_pct": 0.0,
+                "season_avg_reb": 0.1,
+                "season_avg_ast": -0.2,
+                "season_avg_stl": 0.0,
+                "season_avg_blk": 0.2,
+                "height_inches": 1.5,
+                "weight_lbs": 1.2,
+                "wingspan_inches": 1.4,
+                "recent_points_share_of_team": 0.0,
+                "season_ast_to_tov": -0.1,
+            }
+        )
     )
 
     assert label == "Interior Big"
@@ -442,21 +533,23 @@ def test_label_cluster_uses_physical_size_as_interior_context():
 def test_player_base_archetype_blocks_stretch_big_for_point_guard_profile():
     label = model._player_base_archetype_label(
         cluster_base_label="Stretch Big",
-        normalized_values={
-            "season_avg_pts": 0.35,
-            "season_avg_fga": 0.32,
-            "season_avg_ast": 0.62,
-            "recent_ast": 0.60,
-            "team_ast_contribution_rate": 0.52,
-            "team_offense_contribution_rate": 0.24,
-            "season_avg_fg3m": 0.34,
-            "season_fg3a_rate": 0.31,
-            "season_avg_reb": 0.72,
-            "season_avg_blk": 0.41,
-            "height_inches": 1.0,
-            "weight_lbs": 0.45,
-            "wingspan_inches": 1.0,
-        },
+        normalized_values=_style(
+            {
+                "season_avg_pts": 0.35,
+                "season_avg_fga": 0.32,
+                "season_avg_ast": 0.62,
+                "recent_ast": 0.60,
+                "team_ast_contribution_rate": 0.52,
+                "team_offense_contribution_rate": 0.24,
+                "season_avg_fg3m": 0.34,
+                "season_fg3a_rate": 0.31,
+                "season_avg_reb": 0.72,
+                "season_avg_blk": 0.41,
+                "height_inches": 1.0,
+                "weight_lbs": 0.45,
+                "wingspan_inches": 1.0,
+            }
+        ),
         raw_values={
             "position": "PG",
             "height_inches": 78,
@@ -471,15 +564,17 @@ def test_player_base_archetype_blocks_stretch_big_for_point_guard_profile():
 def test_player_base_archetype_allows_stretch_big_for_center_profile():
     label = model._player_base_archetype_label(
         cluster_base_label="Stretch Big",
-        normalized_values={
-            "season_avg_fg3m": 0.30,
-            "season_fg3a_rate": 0.35,
-            "season_avg_reb": 0.82,
-            "season_avg_blk": 0.74,
-            "height_inches": 1.2,
-            "weight_lbs": 1.1,
-            "wingspan_inches": 1.2,
-        },
+        normalized_values=_style(
+            {
+                "season_avg_fg3m": 0.30,
+                "season_fg3a_rate": 0.35,
+                "season_avg_reb": 0.82,
+                "season_avg_blk": 0.74,
+                "height_inches": 1.2,
+                "weight_lbs": 1.1,
+                "wingspan_inches": 1.2,
+            }
+        ),
         raw_values={
             "position": "C",
             "height_inches": 83,
@@ -494,17 +589,19 @@ def test_player_base_archetype_allows_stretch_big_for_center_profile():
 def test_player_base_archetype_splits_non_big_forward_from_stretch_big():
     label = model._player_base_archetype_label(
         cluster_base_label="Stretch Big",
-        normalized_values={
-            "season_avg_fg3m": 0.45,
-            "season_fg3a_rate": 0.42,
-            "shot_corner3_rate": 0.34,
-            "shot_above_break3_rate": 0.44,
-            "season_avg_reb": 0.66,
-            "season_avg_blk": 0.35,
-            "height_inches": 0.8,
-            "weight_lbs": 0.5,
-            "wingspan_inches": 0.75,
-        },
+        normalized_values=_style(
+            {
+                "season_avg_fg3m": 0.45,
+                "season_fg3a_rate": 0.42,
+                "shot_corner3_rate": 0.34,
+                "shot_above_break3_rate": 0.44,
+                "season_avg_reb": 0.66,
+                "season_avg_blk": 0.35,
+                "height_inches": 0.8,
+                "weight_lbs": 0.5,
+                "wingspan_inches": 0.75,
+            }
+        ),
         raw_values={
             "position": "F",
             "height_inches": 79,
@@ -519,18 +616,20 @@ def test_player_base_archetype_splits_non_big_forward_from_stretch_big():
 def test_player_base_archetype_blocks_scoring_guard_for_center_profile():
     label = model._player_base_archetype_label(
         cluster_base_label="Scoring Guard",
-        normalized_values={
-            "season_avg_pts": 0.78,
-            "season_avg_fga": 0.74,
-            "season_avg_ast": 0.12,
-            "season_avg_fg3m": 0.36,
-            "season_fg3a_rate": 0.34,
-            "season_avg_reb": 0.68,
-            "season_avg_blk": 0.61,
-            "height_inches": 1.2,
-            "weight_lbs": 1.1,
-            "wingspan_inches": 1.2,
-        },
+        normalized_values=_style(
+            {
+                "season_avg_pts": 0.78,
+                "season_avg_fga": 0.74,
+                "season_avg_ast": 0.12,
+                "season_avg_fg3m": 0.36,
+                "season_fg3a_rate": 0.34,
+                "season_avg_reb": 0.68,
+                "season_avg_blk": 0.61,
+                "height_inches": 1.2,
+                "weight_lbs": 1.1,
+                "wingspan_inches": 1.2,
+            }
+        ),
         raw_values={
             "position": "C",
             "height_inches": 83,
@@ -583,20 +682,22 @@ def test_similarity_output_validation_rejects_position_ineligible_assignments():
 
 def test_label_cluster_splits_shooting_fallback_from_connector_wing():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.1,
-            "season_avg_fga": 0.1,
-            "season_avg_ast": 0.0,
-            "season_avg_stl": 0.0,
-            "season_avg_reb": 0.0,
-            "season_avg_blk": 0.0,
-            "season_avg_fg3m": 0.42,
-            "season_fg3a_rate": 0.38,
-            "shot_corner3_rate": 0.35,
-            "shot_above_break3_rate": 0.44,
-            "team_offense_contribution_rate": 0.05,
-            "team_defense_contribution_rate": 0.0,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.1,
+                "season_avg_fga": 0.1,
+                "season_avg_ast": 0.0,
+                "season_avg_stl": 0.0,
+                "season_avg_reb": 0.0,
+                "season_avg_blk": 0.0,
+                "season_avg_fg3m": 0.42,
+                "season_fg3a_rate": 0.38,
+                "shot_corner3_rate": 0.35,
+                "shot_above_break3_rate": 0.44,
+                "team_offense_contribution_rate": 0.05,
+                "team_defense_contribution_rate": 0.0,
+            }
+        )
     )
 
     assert label == "Spacing Wing"
@@ -604,19 +705,21 @@ def test_label_cluster_splits_shooting_fallback_from_connector_wing():
 
 def test_label_cluster_splits_secondary_creator_from_connector_wing():
     label = model._label_cluster(
-        {
-            "season_avg_pts": 0.1,
-            "season_avg_fga": 0.1,
-            "season_avg_ast": 0.48,
-            "recent_ast": 0.44,
-            "team_ast_contribution_rate": 0.36,
-            "team_offense_contribution_rate": 0.22,
-            "season_avg_fg3m": 0.0,
-            "season_fg3a_rate": 0.0,
-            "season_avg_stl": 0.0,
-            "season_avg_reb": 0.0,
-            "season_avg_blk": 0.0,
-        }
+        _style(
+            {
+                "season_avg_pts": 0.1,
+                "season_avg_fga": 0.1,
+                "season_avg_ast": 0.48,
+                "recent_ast": 0.44,
+                "team_ast_contribution_rate": 0.36,
+                "team_offense_contribution_rate": 0.22,
+                "season_avg_fg3m": 0.0,
+                "season_fg3a_rate": 0.0,
+                "season_avg_stl": 0.0,
+                "season_avg_reb": 0.0,
+                "season_avg_blk": 0.0,
+            }
+        )
     )
 
     assert label == "Secondary Creator"
@@ -628,12 +731,12 @@ def test_hdbscan_noise_players_are_split_into_emerging_profiles():
         (
             10,
             "Outlier Shooter",
-            {"season_avg_fg3m": 1.1, "shot_above_break3_rate": 0.9},
+            {"style_fg3a_rate": 1.1, "shot_above_break3_rate": 0.9},
         ),
         (
             11,
             "Outlier Creator",
-            {"season_avg_ast": 1.0, "team_ast_contribution_rate": 0.8},
+            {"style_ast_per75": 1.0, "style_ast_share": 0.8},
         ),
     ]:
         row = {
@@ -667,19 +770,21 @@ def test_hdbscan_noise_players_are_split_into_emerging_profiles():
 def test_player_base_archetype_refines_broad_cluster_families():
     label = model._player_base_archetype_label(
         cluster_base_label="Utility Forward",
-        normalized_values={
-            "season_avg_pts": 0.0,
-            "season_avg_fga": 0.0,
-            "season_avg_ast": 0.62,
-            "recent_ast": 0.58,
-            "team_ast_contribution_rate": 0.54,
-            "team_offense_contribution_rate": 0.24,
-            "season_avg_fg3m": 0.0,
-            "season_fg3a_rate": 0.0,
-            "season_avg_stl": 0.0,
-            "season_avg_reb": 0.0,
-            "season_avg_blk": 0.0,
-        },
+        normalized_values=_style(
+            {
+                "season_avg_pts": 0.0,
+                "season_avg_fga": 0.0,
+                "season_avg_ast": 0.62,
+                "recent_ast": 0.58,
+                "team_ast_contribution_rate": 0.54,
+                "team_offense_contribution_rate": 0.24,
+                "season_avg_fg3m": 0.0,
+                "season_fg3a_rate": 0.0,
+                "season_avg_stl": 0.0,
+                "season_avg_reb": 0.0,
+                "season_avg_blk": 0.0,
+            }
+        ),
         raw_values={},
     )
 
@@ -754,3 +859,302 @@ def test_compact_archetype_validation_uses_matching_feature_measurements():
     compact.loc[0, "position"] = "PG"
     with pytest.raises(ValueError, match="eligible position"):
         model._validate_similarity_output_frames(features, compact)
+
+
+def _weekly_frame() -> pd.DataFrame:
+    frame = _training_frame()
+    frame["similarity_cutoff_date"] = "2026-11-30"
+    frame["similarity_previous_cutoff_date"] = "2026-11-23"
+    frame["similarity_data_through_date"] = "2026-11-29"
+    frame["similarity_refresh_weeks"] = 1
+    frame["prev_style_games"] = 20
+    frame["prev_style_minutes_total"] = frame["style_minutes_total"] * 0.8
+    for name in model.PREVIOUS_SNAPSHOT_FEATURES:
+        frame[f"prev_{name}"] = frame[name]
+    # Creator A became a spot-up shooter since last week.
+    creator = frame["player_id"] == 1
+    frame.loc[creator, "prev_style_ast_per75"] = 2.0
+    frame.loc[creator, "prev_style_ast_share"] = 0.08
+    return frame
+
+
+def _evaluation(result: model.SimilarityTrainingResult) -> dict:
+    return json.loads(result.features.iloc[0]["model_evaluation_json"])
+
+
+def test_family_weights_balance_families_regardless_of_feature_count():
+    totals: dict[str, float] = {}
+    for name, weight in model.SIMILARITY_FEATURE_WEIGHTS.items():
+        family = model.SIMILARITY_FEATURE_FAMILIES[name]
+        totals[family] = totals.get(family, 0.0) + weight**2
+    for family, total in totals.items():
+        assert total == pytest.approx(model.SIMILARITY_FAMILY_WEIGHTS[family], rel=1e-4)
+    assert set(model.SIMILARITY_LENSES["overall"]) == set(
+        model.SIMILARITY_FAMILY_WEIGHTS
+    )
+
+
+def test_projection_orientation_is_pinned_so_largest_loading_is_positive():
+    rng = np.random.default_rng(3)
+    values = rng.normal(size=(40, len(model.SIMILARITY_FEATURE_COLUMNS)))
+    projection = model._project_similarity_vectors(values)
+    flipped = model._project_similarity_vectors(values * 1.0)
+    for row in projection.components:
+        assert row[int(np.argmax(np.abs(row)))] > 0
+    np.testing.assert_allclose(projection.coords, flipped.coords)
+    axis = projection.axes[0]
+    assert axis["positive_pole"] and axis["negative_pole"]
+    assert {item["family"] for item in projection.compass} <= set(
+        model.SIMILARITY_FAMILY_WEIGHTS
+    )
+    assert max(item["strength"] for item in projection.compass) == 1.0
+
+
+def test_weekly_run_metadata_reports_cutoff_and_next_update():
+    result = model.train_player_similarity_model(
+        _weekly_frame(), cluster_count=3, trained_at_utc="2026-12-01T12:00:00+00:00"
+    )
+    run = _evaluation(result)["model_run"]
+
+    assert run == {
+        "model_version": model.MODEL_VERSION,
+        "feature_set_version": model.FEATURE_SET_VERSION,
+        "trained_at_utc": "2026-12-01T12:00:00+00:00",
+        "cadence": "weekly",
+        "refresh_weeks": 1,
+        "cutoff_date": "2026-11-30",
+        "data_through_date": "2026-11-29",
+        "previous_cutoff_date": "2026-11-23",
+        "next_update_date": "2026-12-07",
+        "player_count": 6,
+        "has_previous_snapshot": True,
+    }
+    assert result.diagnostics["model_run"] == run
+
+
+def test_run_metadata_without_weekly_columns_falls_back_to_pipeline_cadence():
+    result = model.train_player_similarity_model(_training_frame(), cluster_count=3)
+    run = _evaluation(result)["model_run"]
+
+    assert run["cadence"] == "per_pipeline_run"
+    assert run["next_update_date"] is None
+    assert run["has_previous_snapshot"] is False
+    history = json.loads(result.features.iloc[0]["model_results_json"])["history"]
+    assert history["previous_projection"] is None
+    assert history["role_shift"] is None
+
+
+def test_previous_snapshot_places_last_week_on_this_week_map():
+    result = model.train_player_similarity_model(_weekly_frame(), cluster_count=3)
+    histories = {
+        int(row["player_id"]): json.loads(row["model_results_json"])["history"]
+        for _, row in result.features.iterrows()
+    }
+
+    shifted = histories[1]
+    assert len(shifted["previous_projection"]) == 3
+    steady = [histories[player_id]["role_shift"] for player_id in (2, 3, 4, 5, 6)]
+    # Steady players move only from last week's smaller (more shrunk) sample.
+    assert shifted["role_shift"] > 4 * max(steady)
+    assert len(shifted["neighbor_ids"]) == model.NEIGHBOR_HISTORY_LIMIT
+    assert 1 not in shifted["neighbor_ids"]
+    assert shifted["previous_neighbor_ids"]
+
+
+def test_archetype_blend_shares_are_ranked_and_bounded():
+    result = model.train_player_similarity_model(_weekly_frame(), cluster_count=3)
+    for _, row in result.features.iterrows():
+        for assignment in json.loads(row["model_results_json"])["models"]:
+            blend = assignment["archetype_blend"]
+            shares = [item["share"] for item in blend]
+            assert shares == sorted(shares, reverse=True)
+            assert sum(shares) <= 1.0 + 1e-6
+            assert all(share >= 0.08 for share in shares)
+            if blend and assignment["model_key"] != "hdbscan":
+                assert blend[0]["label"] == assignment["base_archetype_label"]
+
+
+def test_evaluation_includes_projection_quality_and_group_explanations():
+    result = model.train_player_similarity_model(_weekly_frame(), cluster_count=3)
+    evaluation = _evaluation(result)
+
+    quality = evaluation["projection"]["quality"]
+    assert quality["neighbors"] == 2
+    assert 0.0 <= quality["trustworthiness"] <= 1.0
+    assert 0.0 <= quality["neighbor_overlap"] <= 1.0
+    groups = evaluation["groups"][evaluation["recommended_model_key"]]
+    assert sum(group["player_count"] for group in groups) == 6
+    for group in groups:
+        for item in group["defining"]:
+            assert item["low"] <= item["high"]
+            assert item["direction"] in {"high", "low"}
+            assert item["feature"] in model.SIMILARITY_FEATURE_COLUMNS
+
+
+def test_small_samples_shrink_toward_league_median():
+    frame = pd.DataFrame(
+        {
+            "style_pts_per75": [10.0, 20.0, 40.0],
+            "style_minutes_total": [3000.0, 3000.0, 30.0],
+        }
+    )
+    shrunk = model._shrink_toward_median(frame)
+
+    assert shrunk.loc[0, "style_pts_per75"] == pytest.approx(
+        (3000 * 10 + 300 * 20) / 3300
+    )
+    # 30 minutes of a 40-point pace mostly reverts to the 20-point median.
+    assert shrunk.loc[2, "style_pts_per75"] == pytest.approx((30 * 40 + 300 * 20) / 330)
+
+
+def test_train_preserves_raw_features_and_group_iqrs_while_normalizing_shrunk_values():
+    frame = _training_frame()
+    low_sample = _feature_row(
+        7,
+        "Low Sample Scorer",
+        pts=36,
+        fga=25,
+        ts_pct=0.60,
+        fg3a_rate=0.40,
+        fta_rate=0.35,
+        ast=8,
+        reb=4,
+        stl=1.1,
+        blk=0.3,
+        usage=0.33,
+    )
+    low_sample["style_minutes_total"] = 30.0
+    low_sample["style_pts_per75"] = 45.0
+    frame = pd.concat([frame, pd.DataFrame([low_sample])], ignore_index=True)
+
+    result = model.train_player_similarity_model(frame, cluster_count=3)
+    raw_exported = result.features.loc[
+        result.features["player_id"] == 7, "style_pts_per75"
+    ].iloc[0]
+    assert raw_exported == pytest.approx(45.0)
+
+    shrunk_frame = model._shrink_toward_median(
+        frame.sort_values(["season", "player_id"]).reset_index(drop=True)
+    )
+    shrunk_pts = shrunk_frame["style_pts_per75"]
+    expected_norm = (shrunk_pts.iloc[-1] - shrunk_pts.mean()) / shrunk_pts.std(ddof=0)
+    actual_norm = result.features.loc[
+        result.features["player_id"] == 7, "norm_style_pts_per75"
+    ].iloc[0]
+    assert actual_norm == pytest.approx(expected_norm, abs=1e-5)
+
+    evaluation = _evaluation(result)
+    for group in evaluation["groups"][evaluation["recommended_model_key"]]:
+        for defining in group["defining"]:
+            feature = defining["feature"]
+            group_raw = result.features.loc[
+                result.features["archetype_label"].str.split(" - ", n=1).str[0]
+                == group["label"],
+                feature,
+            ]
+            assert defining["low"] == pytest.approx(
+                float(group_raw.quantile(0.25)), abs=1e-4
+            )
+            assert defining["high"] == pytest.approx(
+                float(group_raw.quantile(0.75)), abs=1e-4
+            )
+
+
+def test_archetype_blends_use_modal_cluster_label_over_first_row_outlier(monkeypatch):
+    rows = [
+        {
+            **_feature_row(
+                1,
+                "Guarded PG First",
+                pts=14,
+                fga=9,
+                ts_pct=0.65,
+                fg3a_rate=0.04,
+                fta_rate=0.45,
+                ast=1,
+                reb=11,
+                stl=0.5,
+                blk=2.1,
+                usage=0.18,
+                height_inches=83,
+                weight_lbs=245,
+                wingspan_inches=88,
+            ),
+            "position": "PG",
+        },
+        *[
+            {
+                **_feature_row(
+                    pid,
+                    f"Center {pid}",
+                    pts=14,
+                    fga=9,
+                    ts_pct=0.65,
+                    fg3a_rate=0.04,
+                    fta_rate=0.45,
+                    ast=1,
+                    reb=11,
+                    stl=0.5,
+                    blk=2.1,
+                    usage=0.18,
+                    height_inches=83,
+                    weight_lbs=245,
+                    wingspan_inches=88,
+                ),
+                "position": "C",
+            }
+            for pid in (2, 3, 4)
+        ],
+        *[
+            _feature_row(
+                pid,
+                f"Creator {pid}",
+                pts=27,
+                fga=20,
+                ts_pct=0.59,
+                fg3a_rate=0.38,
+                fta_rate=0.31,
+                ast=7,
+                reb=4,
+                stl=0.9,
+                blk=0.2,
+                usage=0.30,
+                height_inches=76,
+                weight_lbs=195,
+                wingspan_inches=78,
+            )
+            for pid in (5, 6, 7)
+        ],
+    ]
+    frame = pd.DataFrame(rows)
+
+    real_fit = model._fit_similarity_model_candidates
+
+    def forced_candidates(model_values, *, effective_clusters):
+        candidates = real_fit(model_values, effective_clusters=effective_clusters)
+        # Cluster 0 has row 0 (PG-guarded) + rows 1..3 (Centers -> modal Interior Big);
+        # Cluster 1 has rows 4..6 (Creators).
+        forced_labels = np.array([0, 0, 0, 0, 1, 1, 1])
+        for payload in candidates.values():
+            payload["labels"] = forced_labels.copy()
+            payload["confidence"] = [0.9] * len(forced_labels)
+        return candidates
+
+    monkeypatch.setattr(model, "_fit_similarity_model_candidates", forced_candidates)
+    result = model.train_player_similarity_model(frame, cluster_count=2)
+
+    creator_row = result.features.loc[result.features["player_id"] == 5].iloc[0]
+    first_assignment = json.loads(creator_row["model_results_json"])["models"][0]
+    first_row_guarded_label = json.loads(
+        result.features.loc[result.features["player_id"] == 1].iloc[0][
+            "model_results_json"
+        ]
+    )["models"][0]["base_archetype_label"]
+    modal_label = json.loads(
+        result.features.loc[result.features["player_id"] == 2].iloc[0][
+            "model_results_json"
+        ]
+    )["models"][0]["base_archetype_label"]
+    assert first_row_guarded_label != modal_label
+    blend_labels = {item["label"] for item in first_assignment["archetype_blend"]}
+    assert first_row_guarded_label not in blend_labels

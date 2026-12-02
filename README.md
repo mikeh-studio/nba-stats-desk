@@ -17,34 +17,24 @@ executes them using governed calculations and read-only data access.
 
 | Experience | What it does |
 | --- | --- |
-| **Ask** (`/ask`) | Resolves players and dates, gathers evidence through bounded tools, and presents answers with comparison context and charts. See the [Ask contract](docs/ask-workspace.md). |
-| **Players** (`/players`) | Browse and search players, then open profiles with trends, game logs, archetypes, percentiles, and [research breakdowns](docs/pages.md#players-and-research-breakdowns). Reached from the header search. |
+| **Ask** (`/ask`, the homepage) | Resolves players and dates, gathers evidence through bounded tools, and presents answers with comparison context and charts. A "This week" strip highlights players trending up over their last four games and the biggest weekly role change. See the [Ask contract](docs/ask-workspace.md). |
+| **Players** (`/players/{id}`) | Open player profiles with trends, game logs, archetypes, percentiles, and [research breakdowns](docs/pages.md#players-and-research-breakdowns) from the header search. |
 | **Compare** (`/compare`) | Compare players across supported metrics and time windows. |
-| **Performance** (`/performance`) | Compare playoff performances with season baselines; the optional publication view also supports regular-season games. |
-| **Trending** (`/what-changed`) | Compare top performers and production changes across recent game windows. See [Trending](docs/pages.md#trending). |
-| **Profiles** (`/similarity-map`) | Explore a 3D projection of statistical profiles, compare grouping models, and trace a player's nearest matches. See [profile similarity](docs/pages.md#statistical-profile-similarity). |
+| **Comps** (`/comps`) | See who plays like whom: Comp Orbit centers a player among their closest style comps with lenses and "why they match" breakdowns; League Galaxy maps the season with labeled axes, group halos and weekly movement. The style model updates weekly. See [profile similarity](docs/pages.md#statistical-profile-similarity). |
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/performance.jpg" alt="Performance: June 13, 2026 playoff player games compared with each player's season baseline"></td>
-    <td width="50%"><img src="docs/images/trending.jpg" alt="Trending: production change versus minutes change for the last four team games"></td>
+    <td><img src="docs/images/profiles.jpg" alt="Comps: Comp Orbit centered on Jalen Brunson for the completed 2025-26 season, with his closest style comps and why Jamal Murray matches"></td>
   </tr>
   <tr>
-    <td align="center"><b>Performance</b>: playoff games against season baselines</td>
-    <td align="center"><b>Trending</b>: production and minutes changes</td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/images/profiles.jpg" alt="Profiles: Jalen Brunson's nearest statistical matches in the 3D archetype space"></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><b>Profiles</b>: archetype space and nearest matches</td>
+    <td align="center"><b>Comps</b>: Comp Orbit for Jalen Brunson, 2025-26 season</td>
   </tr>
 </table>
 
 The configured default is **2026–27**, with season selection back to **2023–24**.
 Actual games, dates and features depend on the data available to the deployment;
 the publication reader currently supports scoped 2026–27 regular-season data.
-The screenshots above are historical examples. Teammate comparisons describe
+The screenshots above use the completed 2025-26 season. Teammate comparisons describe
 observed differences and do not establish causation.
 
 ## How Ask answers a question
