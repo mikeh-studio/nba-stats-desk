@@ -224,9 +224,9 @@ test("radial profile ranks distinctiveness from the league-average center", () =
   assert.deepEqual(profile.percentile, [0, 0.5, 1]);
   assert.equal(profile.median, 2);
   assert.equal(profile.max, 3);
-  assert.match(describeDistinctiveness(1), /^Specialist: top 1%/);
-  assert.equal(describeDistinctiveness(0.1), "Close to the league-average profile");
-  assert.equal(describeDistinctiveness(0.5), "More distinctive than 50% of players");
+  assert.match(describeDistinctiveness(1), /^Map outlier: top 1%/);
+  assert.equal(describeDistinctiveness(0.1), "Near the map center");
+  assert.equal(describeDistinctiveness(0.5), "Farther from the map center than 50% of players");
 });
 
 test("depth shading fades outer points and dims deselected ones", () => {

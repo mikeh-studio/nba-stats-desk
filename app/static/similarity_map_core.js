@@ -407,13 +407,15 @@ export function describeDistinctiveness(percentile) {
     return "";
   }
   const top = Math.max(1, Math.round((1 - percentile) * 100));
+  // Measured on the 3-D map, which keeps only the leading components; a
+  // player's unusual traits can sit in the components the map leaves out.
   if (percentile >= 0.9) {
-    return "Specialist: top " + top + "% most distinctive profile";
+    return "Map outlier: top " + top + "% farthest from the map center";
   }
   if (percentile <= 0.25) {
-    return "Close to the league-average profile";
+    return "Near the map center";
   }
-  return "More distinctive than " + Math.round(percentile * 100) + "% of players";
+  return "Farther from the map center than " + Math.round(percentile * 100) + "% of players";
 }
 
 /** Group color shaded by depth: outer specialists fade toward the rim. */

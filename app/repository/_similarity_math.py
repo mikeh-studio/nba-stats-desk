@@ -59,12 +59,21 @@ LEGACY_FEATURE_SET = FeatureSet(
 )
 
 
+# Columns only the weekly style model publishes. Size and shot-location
+# columns exist in both models, so they cannot identify the version.
+_STYLE_ONLY_COLUMNS = tuple(
+    name
+    for name in SIMILARITY_FEATURE_COLUMNS
+    if name not in set(LEGACY_SIMILARITY_FEATURE_COLUMNS)
+)
+
+
 def detect_feature_set(rows: Iterable[dict[str, Any]]) -> FeatureSet:
     """Use the weekly style features when the published rows carry them."""
     for row in rows:
         if any(
             _to_float(row.get(f"norm_{name}")) is not None
-            for name in STYLE_FEATURE_SET.columns
+            for name in _STYLE_ONLY_COLUMNS
         ):
             return STYLE_FEATURE_SET
     return LEGACY_FEATURE_SET

@@ -414,11 +414,11 @@ import {
       if (added.length) {
         const dropped = (orbit.dropped || []).map((item) => item.player_name).filter(Boolean);
         churn.textContent =
-          "New top comps this week: " +
+          "New top comps vs. last update's rebuilt profile: " +
           added.map((item) => item.player_name).join(", ") +
-          (dropped.length ? ". Dropped out: " + dropped.join(", ") + "." : ".");
+          (dropped.length ? ". No longer top comps: " + dropped.join(", ") + "." : ".");
       } else {
-        churn.textContent = "Same top comps as last week.";
+        churn.textContent = "Same top comps as last update's rebuilt profile.";
       }
       churn.hidden = false;
     } else {
@@ -709,6 +709,14 @@ import {
           return;
         }
         setOrbitLoading(false);
+        // The search field and URL already name the new player; never leave
+        // the previous player's comps, explanation or links behind.
+        const failed = playerById.get(playerId) || { player_id: playerId };
+        state.orbit = { anchor: failed, neighbors: [], dropped: [], has_history: false };
+        renderAnchor(state.orbit);
+        renderCompList({ neighbors: [] });
+        renderWhy(null);
+        plotly().react(orbitEl, [], orbitEl.layout || {});
         $("orbit-meta").textContent = "Could not load comps.";
         showOrbitMessage("Could not load comps for this player.");
       });
@@ -841,7 +849,7 @@ import {
           x: [0, 0, 0],
           y: [0, 0, 0],
           z: [0, median, p90],
-          text: ["League average", "Typical", "Specialists"],
+          text: ["League average", "Typical", "Outer 10%"],
         },
         "rgba(231, 224, 212, 0.6)",
         10,
@@ -1000,7 +1008,7 @@ import {
       traces.length +
       " groups · " +
       (assignment.model_label || "Active model") +
-      ". The center is the league-average profile; the further out, the more specialized the style.";
+      ". The center is the league-average profile; distance from it on this map approximates how specialized the style is.";
   }
 
   function renderAxesCaption(axes) {
@@ -1013,7 +1021,7 @@ import {
     });
     $("map-axes-note").textContent = parts.length
       ? parts.join(". ") +
-        ". Shells mark the typical (median) and specialist (top 10%) distance from the league average. " +
+        ". Shells mark the typical (median) and outer (top 10%) map distance from the league average. " +
         "Compass arrows point where each stat family increases. Positions are approximate; matches come from the full profile."
       : "";
   }

@@ -329,9 +329,32 @@ def test_recent_game_windows_default_to_the_latest_games(question, games):
     assert scope["explicit_start"] is False
 
 
-def test_recent_game_window_rejects_out_of_range_counts():
+@pytest.mark.parametrize(
+    "question",
+    [
+        "performance over the last 90 games",
+        "performance over his recent 100 games",
+        "performance in his latest 120 appearances",
+    ],
+)
+def test_recent_game_window_rejects_out_of_range_counts(question):
+    # Never fall back to a season overview for a window the user asked for.
     with pytest.raises(SemanticError, match="between 1 and 82"):
-        overview_scope("performance over the last 90 games", "2025-26")
+        overview_scope(question, "2025-26")
+
+
+def test_recent_game_window_accepts_teen_number_words():
+    scope = overview_scope("performance over his latest thirteen games", "2025-26")
+    assert scope["recent_appearances"] == 13
+
+
+def test_most_recent_window_routes_to_the_overview():
+    from app.agent.performance_overview import wants_overview
+
+    assert wants_overview(
+        "How did Jalen Johnson perform in his most recent twelve appearances?"
+    )
+    assert not wants_overview("Who scored the most points in his last 5 games?")
 
 
 def test_trailing_windows_accept_number_words():

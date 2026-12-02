@@ -330,6 +330,32 @@ def _coerce_similarity_feature_frame(feature_df: pd.DataFrame) -> pd.DataFrame:
     return working
 
 
+STYLE_INPUT_COLUMNS: Tuple[str, ...] = tuple(
+    column for column in SIMILARITY_FEATURE_COLUMNS if column.startswith("style_")
+)
+
+
+def _require_style_inputs(feature_df: pd.DataFrame) -> None:
+    """Fail before training when the weekly style inputs were never built.
+
+    A feature-input table with no style values at all predates the weekly
+    model (or its build failed); it does not mean players lack observations.
+    Zero-filling every style column would publish a new model version trained
+    only on size and shot location, so fail and keep the prior publication.
+    A single sparse or empty column is still imputed like other features.
+    """
+    present = [column for column in STYLE_INPUT_COLUMNS if column in feature_df]
+    has_values = any(
+        pd.to_numeric(feature_df[column], errors="coerce").notna().any()
+        for column in present
+    )
+    if not feature_df.empty and not has_values:
+        raise ValueError(
+            "Similarity feature input has no weekly style values; "
+            "rebuild player_similarity_feature_input before training"
+        )
+
+
 def _prepare_feature_matrix(modeling: pd.DataFrame) -> Tuple[pd.DataFrame, List[str]]:
     feature_matrix = modeling[SIMILARITY_FEATURE_COLUMNS].copy()
     empty_columns = [
@@ -1431,7 +1457,10 @@ def _top_neighbor_ids(
         return [[] for _ in player_ids]
     distances = _pairwise_squared_distances(values)
     np.fill_diagonal(distances, np.inf)
-    ordered = np.argsort(distances, axis=1, kind="stable")[:, :limit]
+    # The diagonal sorts last but is still selected when the cohort is no
+    # larger than the limit; never list a player as their own neighbor.
+    count = min(limit, len(values) - 1)
+    ordered = np.argsort(distances, axis=1, kind="stable")[:, :count]
     return [[int(player_ids[index]) for index in row] for row in ordered]
 
 
@@ -1560,6 +1589,7 @@ def train_player_similarity_model(
     if trained_at_utc is None:
         trained_at_utc = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
 
+    _require_style_inputs(feature_df)
     working = _coerce_similarity_feature_frame(feature_df)
     if working.empty:
         raise ValueError("Cannot build similarity outputs from an empty feature frame")
