@@ -312,6 +312,35 @@ def test_scope_does_not_substitute_last_games_or_unavailable_archives():
 
 
 @pytest.mark.parametrize(
+    ("question", "games"),
+    [
+        ("how has he been performing over the last four games", 4),
+        ("performance over his past 3 games", 3),
+        ("how did he do in his last game", 1),
+        ("performance in his most recent twelve appearances", 12),
+        ("performance over the last couple of games", 2),
+        ("performance over his last few games", 10),
+    ],
+)
+def test_recent_game_windows_default_to_the_latest_games(question, games):
+    # No dates: the window is the player's latest N appearances up to today.
+    scope = overview_scope(question, "2025-26")
+    assert scope["recent_appearances"] == games
+    assert scope["explicit_start"] is False
+
+
+def test_recent_game_window_rejects_out_of_range_counts():
+    with pytest.raises(SemanticError, match="between 1 and 82"):
+        overview_scope("performance over the last 90 games", "2025-26")
+
+
+def test_trailing_windows_accept_number_words():
+    words = overview_scope("performance past two weeks", "2025-26")
+    digits = overview_scope("performance past 2 weeks", "2025-26")
+    assert (words["start"], words["end"]) == (digits["start"], digits["end"])
+
+
+@pytest.mark.parametrize(
     "selection", [None, {"player_id": 1, "player_name": "Same Name"}]
 )
 def test_conversation_resumes_original_dates_after_clarification(

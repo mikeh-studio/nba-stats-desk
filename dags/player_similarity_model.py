@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 
-MODEL_VERSION = "public_similarity_position_guarded_v1"
+MODEL_VERSION = "public_similarity_style_v2"
+FEATURE_SET_VERSION = "style_per75_family_weighted_v1"
 RANDOM_STATE = 42
 MINIMUM_ARCHETYPE_CLUSTERS = 8
 KMEANS_N_INIT = 10
 FEATURE_SCALER = "standard"
-MODEL_VECTOR_NORMALIZATION = "l2_equal_weight"
+MODEL_VECTOR_NORMALIZATION = "l2_family_weighted"
 BASELINE_MODEL_KEY = "kmeans"
 SIMILARITY_MODEL_LABELS = {
     "kmeans": "KMeans baseline",
@@ -60,165 +62,168 @@ class SimilarityTrainingResult:
 
 
 SIMILARITY_FEATURE_SPECS: Tuple[SimilarityFeatureSpec, ...] = (
-    SimilarityFeatureSpec("season_avg_pts", "scoring", trait_label="scoring volume"),
-    SimilarityFeatureSpec("season_avg_fga", "scoring", trait_label="shot volume"),
+    # Scoring load: how much of the offense a player finishes (per 75 possessions).
     SimilarityFeatureSpec(
-        "season_fg_pct", "efficiency", trait_label="field-goal efficiency"
+        "style_pts_per75", "scoring_load", trait_label="scoring volume"
     ),
-    SimilarityFeatureSpec("season_ts_pct", "efficiency", trait_label="true shooting"),
+    SimilarityFeatureSpec("style_fga_per75", "scoring_load", trait_label="shot volume"),
     SimilarityFeatureSpec(
-        "season_fg3a_rate", "shot_profile", trait_label="three-point diet"
-    ),
-    SimilarityFeatureSpec(
-        "season_fta_rate", "shot_profile", trait_label="rim pressure"
-    ),
-    SimilarityFeatureSpec("season_ast_to_tov", "creation", trait_label="ball security"),
-    SimilarityFeatureSpec(
-        "team_points_contribution_rate",
-        "team_context",
-        trait_label="team scoring share",
+        "style_fta_per75", "scoring_load", trait_label="free-throw pressure"
     ),
     SimilarityFeatureSpec(
-        "team_fga_contribution_rate",
-        "team_context",
-        trait_label="team shot share",
+        "style_usage_share", "scoring_load", trait_label="usage share"
+    ),
+    # Shot diet: where the shots come from, not whether they go in.
+    SimilarityFeatureSpec(
+        "style_fg3a_rate", "shot_diet", trait_label="three-point diet"
+    ),
+    SimilarityFeatureSpec("shot_rim_rate", "shot_diet", trait_label="rim shot diet"),
+    SimilarityFeatureSpec(
+        "shot_paint_non_ra_rate", "shot_diet", trait_label="paint shot diet"
     ),
     SimilarityFeatureSpec(
-        "team_ast_contribution_rate",
-        "team_context",
-        trait_label="team assist share",
+        "shot_midrange_rate", "shot_diet", trait_label="midrange diet"
     ),
     SimilarityFeatureSpec(
-        "team_tov_contribution_rate",
-        "team_context",
-        trait_label="team turnover load",
+        "shot_corner3_rate", "shot_diet", trait_label="corner-three diet"
     ),
     SimilarityFeatureSpec(
-        "team_offense_contribution_rate",
-        "team_context",
-        trait_label="team offense ownership",
+        "shot_above_break3_rate", "shot_diet", trait_label="above-break three diet"
+    ),
+    # Creation: setting up others and carrying the ball.
+    SimilarityFeatureSpec("style_ast_per75", "creation", trait_label="playmaking"),
+    SimilarityFeatureSpec("style_ast_share", "creation", trait_label="assist share"),
+    SimilarityFeatureSpec("style_tov_per75", "creation", trait_label="creation load"),
+    # Interior: glass and rim protection.
+    SimilarityFeatureSpec(
+        "style_oreb_per75", "interior", trait_label="offensive rebounding"
     ),
     SimilarityFeatureSpec(
-        "team_reb_contribution_rate",
-        "team_context",
-        trait_label="team rebounding share",
+        "style_dreb_per75", "interior", trait_label="defensive rebounding"
+    ),
+    SimilarityFeatureSpec("style_blk_per75", "interior", trait_label="rim protection"),
+    # Defensive activity away from the rim.
+    SimilarityFeatureSpec(
+        "style_stl_per75", "defense_activity", trait_label="steals pressure"
     ),
     SimilarityFeatureSpec(
-        "team_stl_contribution_rate",
-        "team_context",
-        trait_label="team steal share",
+        "style_pf_per75", "defense_activity", trait_label="foul rate"
     ),
-    SimilarityFeatureSpec(
-        "team_blk_contribution_rate",
-        "team_context",
-        trait_label="team block share",
-    ),
-    SimilarityFeatureSpec(
-        "team_defense_contribution_rate",
-        "team_context",
-        trait_label="team defensive event share",
-    ),
-    SimilarityFeatureSpec(
-        "shot_rim_rate", "shot_location", trait_label="rim shot diet"
-    ),
-    SimilarityFeatureSpec(
-        "shot_paint_non_ra_rate",
-        "shot_location",
-        trait_label="paint shot diet",
-    ),
-    SimilarityFeatureSpec(
-        "shot_midrange_rate",
-        "shot_location",
-        trait_label="midrange diet",
-    ),
-    SimilarityFeatureSpec(
-        "shot_corner3_rate",
-        "shot_location",
-        trait_label="corner-three diet",
-    ),
-    SimilarityFeatureSpec(
-        "shot_above_break3_rate",
-        "shot_location",
-        trait_label="above-break three diet",
-    ),
-    SimilarityFeatureSpec(
-        "shot_rim_fg_pct",
-        "shot_location",
-        trait_label="rim finishing",
-    ),
-    SimilarityFeatureSpec(
-        "shot_corner3_fg_pct",
-        "shot_location",
-        trait_label="corner-three efficiency",
-    ),
-    SimilarityFeatureSpec("season_avg_reb", "box_score", trait_label="rebounding"),
-    SimilarityFeatureSpec("season_avg_ast", "box_score", trait_label="playmaking"),
-    SimilarityFeatureSpec("season_avg_stl", "box_score", trait_label="steals pressure"),
-    SimilarityFeatureSpec("season_avg_blk", "box_score", trait_label="rim protection"),
-    SimilarityFeatureSpec(
-        "season_avg_fg3m", "box_score", trait_label="three-point volume"
-    ),
-    SimilarityFeatureSpec("season_avg_tov", "box_score", trait_label="creation load"),
-    SimilarityFeatureSpec("season_avg_min", "role_context", trait_label="minutes load"),
-    SimilarityFeatureSpec("height_inches", "physical_profile", trait_label="height"),
-    SimilarityFeatureSpec(
-        "weight_lbs", "physical_profile", trait_label="frame strength"
-    ),
-    SimilarityFeatureSpec(
-        "wingspan_inches", "physical_profile", trait_label="wingspan"
-    ),
-    SimilarityFeatureSpec("season_exp", "career_context", trait_label="experience"),
-    SimilarityFeatureSpec("recent_pts", "recent_form", trait_label="recent scoring"),
-    SimilarityFeatureSpec("recent_reb", "recent_form", trait_label="recent rebounding"),
-    SimilarityFeatureSpec("recent_ast", "recent_form", trait_label="recent playmaking"),
-    SimilarityFeatureSpec("recent_stl", "recent_form", trait_label="recent steals"),
-    SimilarityFeatureSpec("recent_blk", "recent_form", trait_label="recent blocks"),
-    SimilarityFeatureSpec("recent_fg3m", "recent_form", trait_label="recent threes"),
-    SimilarityFeatureSpec("recent_tov", "recent_form", trait_label="recent turnovers"),
-    SimilarityFeatureSpec("recent_min", "role_context", trait_label="recent minutes"),
-    SimilarityFeatureSpec(
-        "recent_points_share_of_team",
-        "usage",
-        trait_label="usage share",
-    ),
-    SimilarityFeatureSpec(
-        "recent_points_share_of_game",
-        "usage",
-        trait_label="game scoring share",
-    ),
-    SimilarityFeatureSpec(
-        "minutes_delta_vs_season",
-        "trend",
-        trait_label="minutes trend",
-    ),
-    SimilarityFeatureSpec(
-        "second_half_pts_delta",
-        "season_split",
-        trait_label="second-half scoring growth",
-    ),
-    SimilarityFeatureSpec(
-        "second_half_min_delta",
-        "season_split",
-        trait_label="second-half role growth",
-    ),
-    SimilarityFeatureSpec(
-        "second_half_ts_delta",
-        "season_split",
-        trait_label="second-half efficiency growth",
-    ),
+    # Size and role.
+    SimilarityFeatureSpec("height_inches", "size", trait_label="height"),
+    SimilarityFeatureSpec("weight_lbs", "size", trait_label="frame strength"),
+    SimilarityFeatureSpec("wingspan_inches", "size", trait_label="wingspan"),
+    SimilarityFeatureSpec("style_minutes_per_game", "role", trait_label="minutes load"),
 )
+
+# Each family contributes its weight to a player's squared vector length, no
+# matter how many features it has, so six shot-location columns do not outvote
+# three creation columns. Per-feature weight = sqrt(family weight / family size).
+SIMILARITY_FAMILY_WEIGHTS: Dict[str, float] = {
+    "scoring_load": 1.0,
+    "shot_diet": 1.0,
+    "creation": 1.0,
+    "interior": 1.0,
+    "defense_activity": 0.6,
+    "size": 0.8,
+    "role": 0.4,
+}
+SIMILARITY_FAMILY_LABELS: Dict[str, str] = {
+    "scoring_load": "Scoring load",
+    "shot_diet": "Shot diet",
+    "creation": "Creation",
+    "interior": "Interior",
+    "defense_activity": "Defensive activity",
+    "size": "Size",
+    "role": "Role size",
+}
+# Lenses re-score similarity on a subset of families (Comp Orbit).
+SIMILARITY_LENSES: Dict[str, Tuple[str, ...]] = {
+    "overall": tuple(SIMILARITY_FAMILY_WEIGHTS),
+    "scoring": ("scoring_load", "shot_diet"),
+    "creation": ("creation", "role"),
+    "interior": ("interior", "defense_activity"),
+    "size": ("size",),
+}
 
 SIMILARITY_FEATURE_COLUMNS: List[str] = [
     feature.name for feature in SIMILARITY_FEATURE_SPECS
 ]
-SIMILARITY_FEATURE_WEIGHTS: Dict[str, float] = {
-    feature.name: 1.0 for feature in SIMILARITY_FEATURE_SPECS
+SIMILARITY_FEATURE_FAMILIES: Dict[str, str] = {
+    feature.name: feature.family for feature in SIMILARITY_FEATURE_SPECS
 }
+
+
+def _family_feature_weights() -> Dict[str, float]:
+    import math
+
+    sizes: Dict[str, int] = {}
+    for feature in SIMILARITY_FEATURE_SPECS:
+        sizes[feature.family] = sizes.get(feature.family, 0) + 1
+    return {
+        feature.name: round(
+            math.sqrt(
+                SIMILARITY_FAMILY_WEIGHTS[feature.family] / sizes[feature.family]
+            ),
+            6,
+        )
+        for feature in SIMILARITY_FEATURE_SPECS
+    }
+
+
+SIMILARITY_FEATURE_WEIGHTS: Dict[str, float] = _family_feature_weights()
 SIMILARITY_TRAIT_LABELS: Dict[str, str] = {
     feature.name: feature.trait_label
     for feature in SIMILARITY_FEATURE_SPECS
     if feature.trait_label is not None
 }
+SIMILARITY_FEATURE_UNITS: Dict[str, str] = {
+    **{name: "per75" for name in SIMILARITY_FEATURE_COLUMNS if name.endswith("_per75")},
+    "style_usage_share": "pct",
+    "style_ast_share": "pct",
+    "style_fg3a_rate": "pct",
+    "shot_rim_rate": "pct",
+    "shot_paint_non_ra_rate": "pct",
+    "shot_midrange_rate": "pct",
+    "shot_corner3_rate": "pct",
+    "shot_above_break3_rate": "pct",
+    "height_inches": "in",
+    "weight_lbs": "lbs",
+    "wingspan_inches": "in",
+    "style_minutes_per_game": "min",
+}
+
+# Box-score style features have a previous-cutoff twin (prev_<name>) so one run
+# can place last week's profile on this week's map. Shot locations and size come
+# from season-level sources and carry forward unchanged.
+PREVIOUS_SNAPSHOT_PREFIX = "prev_"
+PREVIOUS_SNAPSHOT_FEATURES: Tuple[str, ...] = tuple(
+    name for name in SIMILARITY_FEATURE_COLUMNS if name.startswith("style_")
+)
+
+# Small samples are pulled toward the league median until a player has enough
+# exposure: value' = (n * value + k * median) / (n + k).
+SHRINKAGE_EXPOSURE: Dict[str, Tuple[str, float]] = {
+    **{
+        name: ("style_minutes_total", 300.0)
+        for name in SIMILARITY_FEATURE_COLUMNS
+        if name.startswith("style_") and name != "style_minutes_per_game"
+    },
+    **{
+        name: ("shot_location_fga", 80.0)
+        for name in SIMILARITY_FEATURE_COLUMNS
+        if name.startswith("shot_")
+    },
+}
+
+RUN_METADATA_COLUMNS: Tuple[str, ...] = (
+    "similarity_cutoff_date",
+    "similarity_previous_cutoff_date",
+    "similarity_data_through_date",
+    "similarity_refresh_weeks",
+)
+NEIGHBOR_HISTORY_LIMIT = 5
+PROJECTION_QUALITY_NEIGHBORS = 10
 
 BASE_ARCHETYPE_LABELS = {
     "Primary Creator",
@@ -312,6 +317,16 @@ def _coerce_similarity_feature_frame(feature_df: pd.DataFrame) -> pd.DataFrame:
             pd.to_numeric(working[column], errors="coerce").fillna(999).astype(int)
         )
 
+    optional_numeric = [
+        *[f"{PREVIOUS_SNAPSHOT_PREFIX}{name}" for name in PREVIOUS_SNAPSHOT_FEATURES],
+        "prev_style_games",
+        "prev_style_minutes_total",
+        *{exposure for exposure, _ in SHRINKAGE_EXPOSURE.values()},
+    ]
+    for column in dict.fromkeys(optional_numeric):
+        if column in working:
+            working[column] = pd.to_numeric(working[column], errors="coerce")
+
     return working
 
 
@@ -374,57 +389,38 @@ def _feature_signal(values: Dict[str, float], *feature_names: str) -> float:
 def _role_signal_scores(values: Dict[str, float]) -> Dict[str, float]:
     scoring = _feature_signal(
         values,
-        "season_avg_pts",
-        "season_avg_fga",
-        "recent_pts",
-        "recent_points_share_of_team",
-        "recent_points_share_of_game",
-        "team_points_contribution_rate",
-        "team_fga_contribution_rate",
-        "second_half_pts_delta",
+        "style_pts_per75",
+        "style_fga_per75",
+        "style_usage_share",
     )
     creation = _feature_signal(
         values,
-        "season_avg_ast",
-        "recent_ast",
-        "season_ast_to_tov",
-        "team_ast_contribution_rate",
+        "style_ast_per75",
+        "style_ast_share",
     )
     spacing = _feature_signal(
         values,
-        "season_avg_fg3m",
-        "recent_fg3m",
-        "season_fg3a_rate",
+        "style_fg3a_rate",
         "shot_corner3_rate",
         "shot_above_break3_rate",
-        "shot_corner3_fg_pct",
-        "second_half_ts_delta",
     )
     defense = _feature_signal(
         values,
-        "season_avg_stl",
-        "recent_stl",
-        "team_stl_contribution_rate",
-        "team_defense_contribution_rate",
+        "style_stl_per75",
     )
     interior = _feature_signal(
         values,
-        "season_avg_reb",
-        "season_avg_blk",
-        "recent_reb",
-        "recent_blk",
-        "team_reb_contribution_rate",
-        "team_blk_contribution_rate",
+        "style_oreb_per75",
+        "style_dreb_per75",
+        "style_blk_per75",
         "height_inches",
         "weight_lbs",
         "wingspan_inches",
     )
     offense_context = _feature_signal(
         values,
-        "team_offense_contribution_rate",
-        "team_points_contribution_rate",
-        "team_fga_contribution_rate",
-        "team_ast_contribution_rate",
+        "style_usage_share",
+        "style_ast_share",
     )
     return {
         "scoring": scoring,
@@ -894,39 +890,172 @@ def _axis_drivers(loadings: Any, *, limit: int = 3) -> List[str]:
     return drivers
 
 
+def _axis_pole(loadings: Any, *, positive: bool, limit: int = 2) -> List[str]:
+    """Features that pull players toward one end of an axis."""
+    import numpy as np
+
+    signed = np.asarray(loadings, dtype=float) * (1.0 if positive else -1.0)
+    order = np.argsort(signed)[::-1]
+    pole: List[str] = []
+    for index in order:
+        if signed[int(index)] <= 1e-6:
+            break
+        label = _feature_display_label(SIMILARITY_FEATURE_COLUMNS[int(index)])
+        if label not in pole:
+            pole.append(label)
+        if len(pole) >= limit:
+            break
+    return pole
+
+
+@dataclass(frozen=True)
+class SimilarityProjection:
+    coords: Any
+    axes: List[Dict[str, Any]]
+    compass: List[Dict[str, Any]]
+    mean: Any
+    components: Any
+
+
 def _project_similarity_vectors(
     model_values: Any,
     *,
     random_state: int = RANDOM_STATE,
-) -> Tuple[Any, List[Dict[str, Any]]]:
+) -> SimilarityProjection:
     """Project the L2-normalized similarity vectors to 3D with PCA.
 
-    The projection runs on the same vectors the served cosine similarity uses,
-    so spatial proximity on the map tracks the similarity metric. Each axis also
-    gets its explained-variance share and its top driving features (from the PCA
-    loadings) so the plot can label PC1/PC2/PC3 with what actually separates
-    players. When there are fewer samples or features than requested components
-    (small backfills, tests), the extra coordinate columns are padded with zeros
-    so the output shape is stable. Coordinates are an approximate map only.
+    The projection runs on the same vectors the served similarity uses, so
+    spatial proximity on the map tracks the similarity metric. Each component's
+    sign is fixed so its largest loading is positive; refits on new weekly data
+    therefore keep a stable orientation instead of flipping axes. Every axis is
+    labeled by the features at each end (its poles), and a compass records the
+    3D direction in which each feature family increases (a "feature clock").
+    When there are fewer samples or features than requested components, the
+    extra coordinate columns are padded with zeros so the output shape is
+    stable. Coordinates are an approximate map only.
     """
     import numpy as np
     from sklearn.decomposition import PCA
 
     n_samples, n_features = model_values.shape
     coords = np.zeros((n_samples, PROJECTION_COMPONENTS), dtype=float)
+    components_matrix = np.zeros((PROJECTION_COMPONENTS, n_features), dtype=float)
+    mean = np.zeros(n_features, dtype=float)
     axes: List[Dict[str, Any]] = [
-        {"key": key, "variance": 0.0, "drivers": []} for key in PROJECTION_COLUMNS
+        {
+            "key": key,
+            "variance": 0.0,
+            "drivers": [],
+            "positive_pole": [],
+            "negative_pole": [],
+        }
+        for key in PROJECTION_COLUMNS
     ]
     components = min(PROJECTION_COMPONENTS, n_samples, n_features)
     if components < 1:
-        return coords, axes
+        return SimilarityProjection(coords, axes, [], mean, components_matrix)
 
     pca = PCA(n_components=components, svd_solver="full", random_state=random_state)
-    coords[:, :components] = pca.fit_transform(model_values)
+    pca.fit(model_values)
+    fitted = np.array(pca.components_, dtype=float)
+    for index in range(components):
+        anchor = int(np.argmax(np.abs(fitted[index])))
+        if fitted[index, anchor] < 0:
+            fitted[index] = -fitted[index]
+    mean = np.array(pca.mean_, dtype=float)
+    components_matrix[:components] = fitted
+    coords[:, :components] = (model_values - mean) @ fitted.T
     for index in range(components):
         axes[index]["variance"] = round(float(pca.explained_variance_ratio_[index]), 4)
-        axes[index]["drivers"] = _axis_drivers(pca.components_[index])
-    return np.round(coords, 5), axes
+        axes[index]["drivers"] = _axis_drivers(fitted[index])
+        axes[index]["positive_pole"] = _axis_pole(fitted[index], positive=True)
+        axes[index]["negative_pole"] = _axis_pole(fitted[index], positive=False)
+
+    compass = _feature_family_compass(components_matrix)
+    return SimilarityProjection(
+        np.round(coords, 5), axes, compass, mean, components_matrix
+    )
+
+
+def _transform_with_projection(projection: SimilarityProjection, values: Any) -> Any:
+    import numpy as np
+
+    return np.round((values - projection.mean) @ projection.components.T, 5)
+
+
+def _feature_family_compass(components_matrix: Any) -> List[Dict[str, Any]]:
+    """Direction in 3D in which each feature family increases."""
+    import numpy as np
+
+    vectors: Dict[str, Any] = {}
+    for index, feature_name in enumerate(SIMILARITY_FEATURE_COLUMNS):
+        family = SIMILARITY_FEATURE_FAMILIES[feature_name]
+        weight = SIMILARITY_FEATURE_WEIGHTS[feature_name]
+        contribution = components_matrix[:, index] * weight
+        vectors[family] = (
+            vectors.get(family, np.zeros(PROJECTION_COMPONENTS)) + contribution
+        )
+    strengths = {
+        family: float(np.linalg.norm(vector)) for family, vector in vectors.items()
+    }
+    max_strength = max(strengths.values(), default=0.0)
+    compass: List[Dict[str, Any]] = []
+    for family in SIMILARITY_FAMILY_WEIGHTS:
+        vector = vectors.get(family)
+        if vector is None or strengths[family] <= 1e-9 or max_strength <= 1e-9:
+            continue
+        direction = vector / strengths[family]
+        compass.append(
+            {
+                "family": family,
+                "label": SIMILARITY_FAMILY_LABELS[family],
+                "direction": [round(float(value), 4) for value in direction],
+                "strength": round(strengths[family] / max_strength, 4),
+            }
+        )
+    return compass
+
+
+def _projection_quality(model_values: Any, coords: Any) -> Dict[str, Any]:
+    """How faithfully the 3D map keeps each player's true neighborhood.
+
+    trustworthiness (sklearn) penalizes points that look close on the map but
+    are far in the full space; neighbor_overlap is the average share of each
+    player's true top-k matches that are also among its top-k map neighbors.
+    """
+    import numpy as np
+    from sklearn.manifold import trustworthiness
+
+    n_samples = int(len(model_values))
+    k = min(PROJECTION_QUALITY_NEIGHBORS, max(n_samples // 2 - 1, 0))
+    if k < 1:
+        return {"neighbors": 0, "trustworthiness": None, "neighbor_overlap": None}
+    trust = float(trustworthiness(model_values, coords, n_neighbors=k))
+    full = _pairwise_squared_distances(model_values)
+    mapped = _pairwise_squared_distances(coords)
+    np.fill_diagonal(full, np.inf)
+    np.fill_diagonal(mapped, np.inf)
+    full_top = np.argsort(full, axis=1)[:, :k]
+    mapped_top = np.argsort(mapped, axis=1)[:, :k]
+    overlap = np.mean(
+        [
+            len(set(full_top[row].tolist()) & set(mapped_top[row].tolist())) / k
+            for row in range(n_samples)
+        ]
+    )
+    return {
+        "neighbors": int(k),
+        "trustworthiness": round(trust, 4),
+        "neighbor_overlap": round(float(overlap), 4),
+    }
+
+
+def _pairwise_squared_distances(values: Any) -> Any:
+    import numpy as np
+
+    squared = np.sum(values**2, axis=1)
+    distances = squared[:, None] + squared[None, :] - 2.0 * values @ values.T
+    return np.maximum(distances, 0.0)
 
 
 def _centroid_confidence(model_values: Any, labels: Any) -> List[float]:
@@ -1177,15 +1306,259 @@ def _build_model_assignment_results(
     return results
 
 
+def _shrink_toward_median(frame: pd.DataFrame, *, prefix: str = "") -> pd.DataFrame:
+    """Pull small-sample rates toward the league median (empirical-Bayes style).
+
+    ``prefix`` selects the previous-snapshot twins (``prev_``); the median comes
+    from the current snapshot so both weeks shrink toward the same anchor.
+    """
+    shrunk = frame.copy()
+    for feature_name, (exposure_column, prior_weight) in SHRINKAGE_EXPOSURE.items():
+        column = f"{prefix}{feature_name}"
+        exposure_name = (
+            f"{prefix}{exposure_column}"
+            if prefix and exposure_column.startswith("style_")
+            else exposure_column
+        )
+        if column not in shrunk or exposure_name not in shrunk:
+            continue
+        values = pd.to_numeric(shrunk[column], errors="coerce")
+        exposure = pd.to_numeric(shrunk[exposure_name], errors="coerce").fillna(0.0)
+        reference = pd.to_numeric(frame.get(feature_name), errors="coerce")
+        median = (
+            float(reference.median())
+            if reference is not None and reference.notna().any()
+            else 0.0
+        )
+        exposure = exposure.clip(lower=0.0)
+        shrunk[column] = (exposure * values + prior_weight * median) / (
+            exposure + prior_weight
+        )
+    return shrunk
+
+
+def _weight_vector() -> Any:
+    import numpy as np
+
+    return np.array(
+        [SIMILARITY_FEATURE_WEIGHTS[name] for name in SIMILARITY_FEATURE_COLUMNS],
+        dtype=float,
+    )
+
+
+def _previous_feature_frame(modeling: pd.DataFrame) -> pd.DataFrame | None:
+    """Rebuild last refresh's feature matrix from prev_* columns, if present."""
+    previous_columns = [
+        f"{PREVIOUS_SNAPSHOT_PREFIX}{name}" for name in PREVIOUS_SNAPSHOT_FEATURES
+    ]
+    if not all(column in modeling for column in previous_columns):
+        return None
+    if modeling[previous_columns].isna().all().all():
+        return None
+    previous = modeling[SIMILARITY_FEATURE_COLUMNS].copy()
+    for name in PREVIOUS_SNAPSHOT_FEATURES:
+        previous[name] = modeling[f"{PREVIOUS_SNAPSHOT_PREFIX}{name}"]
+    return previous
+
+
+def _iso_date(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    parsed = pd.to_datetime(value, errors="coerce")
+    if pd.isna(parsed):
+        return None
+    return parsed.date().isoformat()
+
+
+def _model_run_metadata(
+    working: pd.DataFrame,
+    *,
+    trained_at_utc: str,
+    player_count: int,
+    has_previous_snapshot: bool,
+) -> Dict[str, Any]:
+    first = working.iloc[0] if len(working) else pd.Series(dtype=object)
+    weeks_raw = first.get("similarity_refresh_weeks") if len(working) else None
+    try:
+        refresh_weeks = (
+            int(weeks_raw) if weeks_raw is not None and not pd.isna(weeks_raw) else None
+        )
+    except (TypeError, ValueError):
+        refresh_weeks = None
+    cutoff = _iso_date(first.get("similarity_cutoff_date")) if len(working) else None
+    next_update = None
+    if cutoff and refresh_weeks:
+        next_update = (
+            (pd.Timestamp(cutoff) + pd.Timedelta(days=7 * refresh_weeks))
+            .date()
+            .isoformat()
+        )
+    data_through = (
+        _iso_date(first.get("similarity_data_through_date")) if len(working) else None
+    )
+    if data_through is None and "as_of_date" in working and len(working):
+        data_through = _iso_date(working["as_of_date"].dropna().max())
+    return {
+        "model_version": MODEL_VERSION,
+        "feature_set_version": FEATURE_SET_VERSION,
+        "trained_at_utc": trained_at_utc,
+        "cadence": "weekly"
+        if refresh_weeks == 1
+        else ("biweekly" if refresh_weeks == 2 else "per_pipeline_run"),
+        "refresh_weeks": refresh_weeks,
+        "cutoff_date": cutoff,
+        "data_through_date": data_through,
+        "previous_cutoff_date": _iso_date(first.get("similarity_previous_cutoff_date"))
+        if len(working)
+        else None,
+        "next_update_date": next_update,
+        "player_count": int(player_count),
+        "has_previous_snapshot": bool(has_previous_snapshot),
+    }
+
+
+def _top_neighbor_ids(
+    values: Any, player_ids: List[int], *, limit: int
+) -> List[List[int]]:
+    import numpy as np
+
+    if len(values) < 2:
+        return [[] for _ in player_ids]
+    distances = _pairwise_squared_distances(values)
+    np.fill_diagonal(distances, np.inf)
+    ordered = np.argsort(distances, axis=1, kind="stable")[:, :limit]
+    return [[int(player_ids[index]) for index in row] for row in ordered]
+
+
+def _archetype_blends(
+    model_values: Any,
+    labels: Any,
+    assignments: List[Dict[str, Any]],
+    cluster_base_labels: Dict[int, str],
+) -> List[List[Dict[str, Any]]]:
+    """Soft membership: each player as a mix of the model's archetypes.
+
+    Shares are a softmax over squared distances to every cluster centroid.
+    The temperature is the median gap between each player's nearest and
+    second-nearest centroid, so a typical player reads as roughly 70/30
+    between their own archetype and the closest alternative. Shares are
+    merged by base archetype label; small remainders (<8%) are dropped.
+    """
+    import numpy as np
+
+    labels = np.asarray(labels)
+    cluster_ids = sorted(int(label) for label in set(labels.tolist()) if label >= 0)
+    if not cluster_ids:
+        return [[] for _ in assignments]
+    centroids = np.vstack(
+        [model_values[labels == cid].mean(axis=0) for cid in cluster_ids]
+    )
+    squared = (
+        np.sum(model_values**2, axis=1)[:, None]
+        + np.sum(centroids**2, axis=1)[None, :]
+        - 2.0 * model_values @ centroids.T
+    )
+    squared = np.maximum(squared, 0.0)
+    if squared.shape[1] > 1:
+        ordered = np.sort(squared, axis=1)
+        gaps = ordered[:, 1] - ordered[:, 0]
+        temperature = float(np.median(gaps))
+    else:
+        temperature = 1.0
+    if temperature <= 1e-9:
+        temperature = 1.0
+    logits = -squared / temperature
+    logits -= logits.max(axis=1, keepdims=True)
+    weights = np.exp(logits)
+    shares = weights / weights.sum(axis=1, keepdims=True)
+
+    blends: List[List[Dict[str, Any]]] = []
+    for row_index, assignment in enumerate(assignments):
+        merged: Dict[str, float] = {}
+        own_label = int(labels[row_index])
+        for column, cluster_id in enumerate(cluster_ids):
+            label = (
+                assignment["base_archetype_label"]
+                if cluster_id == own_label
+                else cluster_base_labels.get(cluster_id, "Unclassified")
+            )
+            merged[label] = merged.get(label, 0.0) + float(shares[row_index, column])
+        ranked = sorted(merged.items(), key=lambda item: (-item[1], item[0]))
+        blends.append(
+            [
+                {"label": label, "share": round(share, 3)}
+                for label, share in ranked[:3]
+                if share >= 0.08
+            ]
+        )
+    return blends
+
+
+def _group_explanations(
+    modeling: pd.DataFrame,
+    assignments: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Describe each archetype group by the stats that set it apart.
+
+    For every base archetype the map colors, report the features whose group
+    mean z-score is furthest from the league, with the group's interquartile
+    range in real units (a DimBridge-style "this region means ..." summary).
+    """
+    groups: Dict[str, List[int]] = {}
+    for row_index, assignment in enumerate(assignments):
+        groups.setdefault(assignment["base_archetype_label"], []).append(row_index)
+    explanations: List[Dict[str, Any]] = []
+    for label, rows in sorted(
+        groups.items(), key=lambda item: (-len(item[1]), item[0])
+    ):
+        subset = modeling.iloc[rows]
+        scored = []
+        for feature_name in SIMILARITY_FEATURE_COLUMNS:
+            z_mean = float(subset[f"norm_{feature_name}"].mean())
+            scored.append((feature_name, z_mean))
+        scored.sort(key=lambda item: abs(item[1]), reverse=True)
+        defining = []
+        for feature_name, z_mean in scored[:4]:
+            raw = pd.to_numeric(subset[feature_name], errors="coerce").dropna()
+            if raw.empty:
+                continue
+            defining.append(
+                {
+                    "feature": feature_name,
+                    "label": _feature_display_label(feature_name),
+                    "family": SIMILARITY_FEATURE_FAMILIES[feature_name],
+                    "direction": "high" if z_mean >= 0 else "low",
+                    "z": round(z_mean, 3),
+                    "low": round(float(raw.quantile(0.25)), 4),
+                    "high": round(float(raw.quantile(0.75)), 4),
+                    "unit": SIMILARITY_FEATURE_UNITS.get(feature_name, ""),
+                }
+            )
+        explanations.append(
+            {"label": label, "player_count": len(rows), "defining": defining}
+        )
+    return explanations
+
+
 def train_player_similarity_model(
     feature_df: pd.DataFrame,
     *,
     cluster_count: int = 10,
     minimum_cluster_count: int = MINIMUM_ARCHETYPE_CLUSTERS,
+    trained_at_utc: str | None = None,
 ) -> SimilarityTrainingResult:
     """Train the public reference archetype baseline."""
+    import numpy as np
     from sklearn.impute import SimpleImputer
     from sklearn.preprocessing import StandardScaler, normalize
+
+    if trained_at_utc is None:
+        trained_at_utc = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
 
     working = _coerce_similarity_feature_frame(feature_df)
     if working.empty:
@@ -1196,7 +1569,13 @@ def train_player_similarity_model(
         raise ValueError("No players meet the minimum sample threshold for similarity")
 
     modeling = modeling.sort_values(["season", "player_id"]).reset_index(drop=True)
-    feature_matrix, empty_columns = _prepare_feature_matrix(modeling)
+    shrunk_modeling = _shrink_toward_median(modeling)
+    shrunk_previous = _shrink_toward_median(modeling, prefix=PREVIOUS_SNAPSHOT_PREFIX)
+    for name in PREVIOUS_SNAPSHOT_FEATURES:
+        column = f"{PREVIOUS_SNAPSHOT_PREFIX}{name}"
+        if column in shrunk_previous:
+            shrunk_modeling[column] = shrunk_previous[column]
+    feature_matrix, empty_columns = _prepare_feature_matrix(shrunk_modeling)
     for column in empty_columns:
         modeling[column] = 0.0
 
@@ -1204,7 +1583,8 @@ def train_player_similarity_model(
     imputed_values = imputer.fit_transform(feature_matrix)
     scaler = StandardScaler()
     scaled_values = scaler.fit_transform(imputed_values)
-    model_values = normalize(scaled_values, norm="l2")
+    weights = _weight_vector()
+    model_values = normalize(scaled_values * weights, norm="l2")
 
     effective_clusters = _effective_cluster_count(
         requested_clusters=cluster_count,
@@ -1220,12 +1600,54 @@ def train_player_similarity_model(
     }
     modeling = modeling.assign(**normalized_columns)
 
-    projection_coords, projection_axes = _project_similarity_vectors(model_values)
+    projection = _project_similarity_vectors(model_values)
     for index, column in enumerate(PROJECTION_COLUMNS):
-        modeling[column] = projection_coords[:, index]
+        modeling[column] = projection.coords[:, index]
     # Axis annotations are model-run metadata; store the same JSON on every row
     # so the serving layer can read it from the projection table.
-    modeling["projection_axes"] = json.dumps(projection_axes)
+    modeling["projection_axes"] = json.dumps(projection.axes)
+    projection_quality = _projection_quality(model_values, projection.coords)
+
+    player_ids = [int(value) for value in modeling["player_id"].tolist()]
+    current_neighbors = _top_neighbor_ids(
+        model_values, player_ids, limit=NEIGHBOR_HISTORY_LIMIT
+    )
+    previous_coords = None
+    role_shift: List[float | None] = [None] * len(modeling)
+    previous_neighbors: List[List[int]] = [[] for _ in player_ids]
+    previous_frame = _previous_feature_frame(shrunk_modeling)
+    has_previous = previous_frame is not None
+    if previous_frame is not None:
+        if "prev_style_games" in modeling:
+            previous_games = pd.to_numeric(
+                modeling["prev_style_games"], errors="coerce"
+            ).fillna(0)
+        else:
+            previous_games = pd.Series(0, index=modeling.index)
+        has_history = (previous_games >= 5).to_numpy()
+        previous_values = normalize(
+            scaler.transform(
+                imputer.transform(previous_frame[SIMILARITY_FEATURE_COLUMNS])
+            )
+            * weights,
+            norm="l2",
+        )
+        previous_coords = _transform_with_projection(projection, previous_values)
+        shift = np.linalg.norm(model_values - previous_values, axis=1)
+        role_shift = [
+            round(float(value), 4) if has_history[index] else None
+            for index, value in enumerate(shift)
+        ]
+        history_rows = np.flatnonzero(has_history)
+        if len(history_rows) > 1:
+            history_ids = [player_ids[index] for index in history_rows]
+            history_neighbors = _top_neighbor_ids(
+                previous_values[history_rows], history_ids, limit=NEIGHBOR_HISTORY_LIMIT
+            )
+            for offset, row_index in enumerate(history_rows):
+                previous_neighbors[int(row_index)] = history_neighbors[offset]
+        else:
+            has_previous = False
 
     candidates = _fit_similarity_model_candidates(
         model_values,
@@ -1235,13 +1657,6 @@ def train_player_similarity_model(
     model_evaluations = [
         candidates[key]["evaluation"] for key in SIMILARITY_MODEL_LABELS
     ]
-    model_evaluation_json = json.dumps(
-        {
-            "recommended_model_key": recommended_model_key,
-            "baseline_model_key": BASELINE_MODEL_KEY,
-            "models": model_evaluations,
-        }
-    )
 
     per_model_assignments = {
         model_key: _build_model_assignment_results(
@@ -1252,6 +1667,54 @@ def train_player_similarity_model(
         )
         for model_key, payload in candidates.items()
     }
+    per_model_blends: Dict[str, List[List[Dict[str, Any]]]] = {}
+    group_explanations: Dict[str, List[Dict[str, Any]]] = {}
+    for model_key, payload in candidates.items():
+        assignments = per_model_assignments[model_key]
+        cluster_label_counts: Dict[int, Counter[str]] = {}
+        for row_index, label in enumerate(np.asarray(payload["labels"]).tolist()):
+            if label >= 0:
+                cluster_label_counts.setdefault(int(label), Counter())[
+                    assignments[row_index]["base_archetype_label"]
+                ] += 1
+        cluster_base_labels = {
+            cluster_id: min(counts.items(), key=lambda item: (-item[1], item[0]))[0]
+            for cluster_id, counts in cluster_label_counts.items()
+        }
+        per_model_blends[model_key] = _archetype_blends(
+            model_values, payload["labels"], assignments, cluster_base_labels
+        )
+        group_explanations[model_key] = _group_explanations(modeling, assignments)
+
+    run_metadata = _model_run_metadata(
+        working,
+        trained_at_utc=trained_at_utc,
+        player_count=len(modeling),
+        has_previous_snapshot=has_previous,
+    )
+    model_evaluation_json = json.dumps(
+        {
+            "recommended_model_key": recommended_model_key,
+            "baseline_model_key": BASELINE_MODEL_KEY,
+            "models": model_evaluations,
+            "model_run": run_metadata,
+            "projection": {
+                "method": PROJECTION_METHOD,
+                "quality": projection_quality,
+                "compass": projection.compass,
+            },
+            "feature_families": [
+                {
+                    "family": family,
+                    "label": SIMILARITY_FAMILY_LABELS[family],
+                    "weight": SIMILARITY_FAMILY_WEIGHTS[family],
+                }
+                for family in SIMILARITY_FAMILY_WEIGHTS
+            ],
+            "groups": group_explanations,
+        }
+    )
+
     active_assignments = per_model_assignments[recommended_model_key]
     modeling["active_model_key"] = recommended_model_key
     modeling["recommended_model_key"] = recommended_model_key
@@ -1264,11 +1727,23 @@ def train_player_similarity_model(
                 "models": [
                     {
                         **per_model_assignments[model_key][row_index],
+                        "archetype_blend": per_model_blends[model_key][row_index],
                         "is_recommended": model_key == recommended_model_key,
                         "is_baseline": model_key == BASELINE_MODEL_KEY,
                     }
                     for model_key in SIMILARITY_MODEL_LABELS
                 ],
+                "history": {
+                    "previous_projection": (
+                        [float(value) for value in previous_coords[row_index]]
+                        if previous_coords is not None
+                        and role_shift[row_index] is not None
+                        else None
+                    ),
+                    "role_shift": role_shift[row_index],
+                    "neighbor_ids": current_neighbors[row_index],
+                    "previous_neighbor_ids": previous_neighbors[row_index],
+                },
             }
         )
         for row_index in range(len(modeling))
@@ -1341,7 +1816,9 @@ def train_player_similarity_model(
         ),
         "random_state": RANDOM_STATE,
         "feature_columns": list(SIMILARITY_FEATURE_COLUMNS),
-        "feature_weighting": "equal",
+        "feature_set_version": FEATURE_SET_VERSION,
+        "feature_weighting": "family_weighted",
+        "family_weights": dict(SIMILARITY_FAMILY_WEIGHTS),
         "feature_scaler": FEATURE_SCALER,
         "vector_normalization": MODEL_VECTOR_NORMALIZATION,
         "baseline_model_key": BASELINE_MODEL_KEY,
@@ -1350,8 +1827,10 @@ def train_player_similarity_model(
         "model_evaluations": model_evaluations,
         "projection_method": PROJECTION_METHOD,
         "projection_components": int(min(PROJECTION_COMPONENTS, len(modeling))),
-        "projection_explained_variance": [axis["variance"] for axis in projection_axes],
-        "projection_axes": projection_axes,
+        "projection_explained_variance": [axis["variance"] for axis in projection.axes],
+        "projection_axes": projection.axes,
+        "projection_quality": projection_quality,
+        "model_run": run_metadata,
         "empty_imputed_features": empty_columns,
         "cluster_counts": candidates[recommended_model_key]["evaluation"][
             "cluster_counts"

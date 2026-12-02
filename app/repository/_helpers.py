@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, timedelta
-from math import sqrt
 from typing import Any
 
 from app.agent.catalog import load_semantic_catalog
@@ -18,7 +17,6 @@ from app.repository._constants import (
     RECENT_PERFORMANCE_DETAIL_HYDRATE_KEYS,
     RECENT_PERFORMANCE_PERCENT_KEYS,
     RECENT_PERFORMANCE_STAT_CONFIG,
-    SIMILARITY_FEATURE_COLUMNS,
     SIMILARITY_FEATURE_WEIGHTS,
     SIMILARITY_TRAIT_LABELS,
     STAT_PERCENTILE_CONFIG,
@@ -606,22 +604,10 @@ def _similarity_feature_value(row: dict[str, Any], feature_name: str) -> float |
 
 
 def _weighted_similarity_vector(row: dict[str, Any]) -> dict[str, float]:
-    components: dict[str, float] = {}
-    squared_norm = 0.0
-    for feature_name in SIMILARITY_FEATURE_COLUMNS:
-        value = _similarity_feature_value(row, feature_name) or 0.0
-        component = value * SIMILARITY_FEATURE_WEIGHTS.get(feature_name, 1.0)
-        components[feature_name] = component
-        squared_norm += component**2
+    """Unit-length, family-weighted profile vector for one published row."""
+    from app.repository._similarity_math import detect_feature_set, unit_vector
 
-    if squared_norm <= 1e-12:
-        return {feature_name: 0.0 for feature_name in SIMILARITY_FEATURE_COLUMNS}
-
-    vector_norm = sqrt(squared_norm)
-    return {
-        feature_name: component / vector_norm
-        for feature_name, component in components.items()
-    }
+    return unit_vector(row, detect_feature_set([row]))
 
 
 def _shared_similarity_traits(

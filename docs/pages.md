@@ -1,6 +1,6 @@
 # App pages and service
 
-Routes, page behavior, and the contracts behind Players, Performance, Trending, Profiles, and Ask's overview presentation. Ask planning and evidence rules live in the [Ask workspace](ask-workspace.md).
+Routes, page behavior, and the contracts behind Players, Comps, the Ask "This week" highlight, the retired Performance and Trending data, and Ask's overview presentation. Ask planning and evidence rules live in the [Ask workspace](ask-workspace.md).
 
 - [Public Service](#public-service)
 - [Players and research breakdowns](#players-and-research-breakdowns)
@@ -19,13 +19,15 @@ same process.
 - `/`
 - `/players/{player_id}`
 - `/ask`
-- `/performance`
-- `/what-changed`
-- `/similarity-map`
+- `/comps`
 - `/compare`
 
-`/` redirects to `/ask`. `/visualize` redirects to `/performance` because the
-old Visualize page has been removed.
+`/` redirects to `/ask`, the homepage. The navigation shows Ask and Comps;
+players are reached through the header search. The Performance and Trending
+pages are retired: `/performance`, `/what-changed` and `/visualize` redirect to
+`/ask` (keeping the query string), where a "This week" strip summarizes the same
+data. The verified-publication mode keeps its Performance view and tab.
+`/similarity-map` redirects to `/comps`.
 
 ### JSON Routes
 
@@ -39,8 +41,10 @@ old Visualize page has been removed.
 - `/api/performance/initial`
 - `/api/performance/players`
 - `/api/performance/players/{player_id}`
+- `/api/ask/highlights` (Ask "This week" strip; cached 5 minutes)
 - `/api/similarity-map`
 - `/api/similarity-map/neighbors/{player_id}`
+- `/api/similarity-map/orbit/{player_id}`
 - `/api/agent/ask`
 - `/api/agent/ask/stream`
 - `/api/agent/history` (local-only history, empty unless enabled)
@@ -754,7 +758,9 @@ existing controls and values; the browser never reconstructs distributions.
 
 ## Trending
 
-The **Trending** page (`/what-changed`) supports basketball analysis and fantasy research through
+The Trending page is retired; `/api/what-changed` still serves its data, and
+the Ask homepage highlight reads the top three surging players (last four team
+games) from it. The former **Trending** page (`/what-changed`) supported basketball analysis and fantasy research through
 league-wide Top Performers and Surging lists. It describes observed box scores;
 it does not predict future performance or implement league-specific scoring.
 
@@ -855,31 +861,98 @@ labels, experiments, and model artifacts belong outside the public repository.
 
 ### Inputs and training
 
-`player_similarity_feature_input` has one row per season and player. Its
-features cover production, shooting, recent form, team contribution, and available
-physical/career attributes. Missing optional attributes remain visible in diagnostics.
-Players marked `insufficient_sample` are excluded from training and publication.
+`player_similarity_feature_input` has one row per season and player. The model
+reads its weekly style profile: possession-normalized (per 75) box-score rates,
+usage and assist shares, three-point rate, shot-location shares, size and
+minutes. Shooting percentages, recent form, season-split trends and experience
+stay in the table for other uses but are not model features: the profile
+describes how a player plays, not how well or how lately. Missing optional
+attributes remain visible in diagnostics. Players marked `insufficient_sample`
+are excluded from training and publication.
 
-`player_similarity_model.train_player_similarity_model` trains the public KMeans,
-Gaussian mixture, hierarchical, and HDBSCAN comparison set on shared normalized
-features. The Airflow wrapper is `nba_pipeline.build_player_similarity_outputs`.
-Outputs include normalized vectors, descriptive archetypes, comparison diagnostics,
-and a deterministic three-dimensional PCA projection.
+#### Weekly cadence
 
-The application uses equal-weight serving-time similarity. PCA coordinates are
-an approximate visualization; nearest-neighbor relationships use Euclidean distance between unit-normalized
-feature vectors and display `1 / (1 + distance)`. For nonzero vectors this ranks
-neighbors in the same order as cosine similarity; the score is not raw cosine. A visually distant point can therefore be a close
-feature-space neighbor. Axis metadata describes the projection's feature drivers.
-Archetypes are descriptive categories, not authoritative scouting grades or
-measures of player value.
+Style features only count games before the latest refresh cutoff: the most
+recent Monday on a fixed cadence (dbt var `similarity_refresh_weeks`, 1 by
+default or 2; see `dbt/macros/similarity.sql`). Every pipeline run between two
+cutoffs therefore rebuilds identical profiles, and the published model changes
+once per cadence. `games_sampled` and `sample_status` count the same games. The
+same profile is also built at the previous cutoff (`prev_style_*` columns), so
+one run can place last update's profile on this update's map without stored
+state. Shot-location shares and physical measurements come from season-level
+sources and reflect the latest pull.
+
+#### Model
+
+`player_similarity_model.train_player_similarity_model` shrinks small samples
+toward the league median (300 minutes, or 80 shot-location attempts, of prior
+weight), standardizes features and applies family weights: each family (scoring
+load, shot diet, creation, interior, defensive activity, size, role) contributes
+its weight to a player's squared vector length regardless of its column count.
+It then trains the public KMeans, Gaussian mixture, hierarchical and HDBSCAN
+comparison set. The Airflow wrapper is `nba_pipeline.build_player_similarity_outputs`.
+
+Outputs include normalized vectors, descriptive archetypes, comparison
+diagnostics and a deterministic three-dimensional PCA projection whose component
+signs are pinned (largest loading positive) so weekly refits keep their
+orientation. Additional run metadata is carried in existing JSON columns, so
+the BigQuery schema only changes through the feature list:
+
+- `model_evaluation_json.model_run`: model and feature-set versions, cadence,
+  cutoff, data-through date, next update date and player count.
+- `model_evaluation_json.projection`: map quality (trustworthiness and average
+  top-10 neighbor overlap between the full space and the map) and a feature-family
+  compass (the 3D direction in which each family increases).
+- `model_evaluation_json.groups`: per model, the stats that set each archetype
+  group apart, with the group's interquartile range.
+- `model_results_json.models[].archetype_blend`: each player's soft membership
+  across groups, calibrated so a typical player is about 70/30 between their own
+  group and the nearest alternative.
+- `model_results_json.history`: last update's map position, the size of the
+  profile change, and current and previous top-five neighbor IDs.
+
+The application scores similarity with the same family weights. PCA coordinates
+are an approximate visualization; nearest-neighbor relationships use Euclidean
+distance between unit-normalized weighted vectors and display `1 / (1 + distance)`.
+For nonzero vectors this ranks neighbors in the same order as cosine similarity;
+the score is not raw cosine. A visually distant point can therefore be a close
+feature-space neighbor. Rows published by the previous equal-weight model are
+detected and scored on their own columns until the next model run. Archetypes are
+descriptive categories, not authoritative scouting grades or measures of player value.
 
 ### Publication and serving
 
 Validated feature and archetype candidates are published together through the
 pipeline's atomic publication path. Failures preserve previously served data.
-The `/similarity-map` page and its JSON endpoints read the published outputs;
-switching candidate-model groupings retains the same player coordinates.
+The Comps page (`/comps`, formerly `/similarity-map`) and its JSON endpoints read the published outputs:
+
+- **Comp Orbit** (default view, `/comps?player=<id>`) places the selected
+  player at the center and their closest comps around them. Distance encodes the
+  similarity score; direction encodes how a comp differs (creation, scoring load
+  and shot diet, size and interior). Lenses re-score on a subset of families
+  (with non-overall lenses and per-family "why they match" bars using
+  family-weighted RMS standardized distance, `1 / (1 + distance)`, to preserve
+  magnitude differences like size and minutes load), and each comp has a
+  per-family "why they match" breakdown. For the overall lens, comps that entered
+  the top five since the previous update are flagged.
+  `GET /api/similarity-map/orbit/{player_id}?lens=overall|scoring|creation|interior|size&limit=1..30`.
+- **League Galaxy** shows the whole season as a sphere around the league-average
+  profile (the PCA center): direction shows the kind of player, distance shows how
+  specialized the style is. There is no box or grid (PCA units have no meaning);
+  shells mark the median ("typical") and 90th-percentile ("specialists") distance,
+  and three center lines are labeled with the leading feature at each end. It
+  auto-rotates until the first interaction (not under reduced motion), and adds
+  group halos, an optional family compass, camera presets, optional week-over-week
+  movement trails, a "biggest role changes" list, and group cards with each group's
+  most typical players and the stats that set it apart. Switching candidate-model
+  groupings retains the same player coordinates.
+- Player photos (NBA headshots, with an initials fallback) appear in the panels,
+  lists and group cards, and in a hover card over points in both 3D views.
+- Both views show when the model was updated, the games it covers, the next
+  update date and the map-accuracy score from `model_run` and `projection`.
+
+Season reads exclude the run-level `model_evaluation_json` column and fetch it
+once, because it repeats on every row.
 
 The repository includes metadata table-creation support for a similarity
 lifecycle. An end-to-end versioned feature store, registry promotion workflow,
@@ -903,6 +976,13 @@ warehouse target, validate the feature dependencies using:
 dbt build --project-dir . --profiles-dir dbt/profiles --target dev \
   --select fct_player_game_stats fct_player_scoring_contribution \
     player_recent_form player_category_profile player_similarity_feature_input
+# Two-week cadence instead of weekly:
+dbt build ... --vars '{"similarity_refresh_weeks": 2}'
+```
+
+```bash
+python -m pytest tests/test_similarity_orbit.py -q
+node --test tests_js/similarity_map.test.js
 ```
 
 Local test success does not establish live feature coverage or successful
@@ -910,9 +990,10 @@ warehouse publication. Keep detailed model runs and diagnostics in local reports
 
 ### User-facing methodology and recent comparisons
 
-The public `/similarity-methodology` page documents all 48 configured fields,
-standardization, per-feature equal weights, imputation limitations, and the
-selection score (55% normalized silhouette, 25% balance, 20% coverage). These are
+The public `/similarity-methodology` page documents the weekly cadence, the
+feature families and their weights, shrinkage, lenses, archetype blends,
+imputation limitations, and the selection score (55% normalized silhouette,
+25% balance, 20% coverage). These are
 internal clustering diagnostics, not validated basketball roles or player value.
 
 Ask also supports a separate recent-appearance comparison using PTS/REB/AST by

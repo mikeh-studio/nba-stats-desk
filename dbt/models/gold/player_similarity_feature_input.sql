@@ -3,7 +3,6 @@
     schema=env_var('BQ_DATASET_GOLD', env_var('BQ_DATASET', 'nba_gold'))
 ) }}
 
-{% set today = warehouse_today() %}
 
 with recent_form as (
     select
@@ -258,10 +257,107 @@ season_split_profile as (
         ) as second_half_ts_pct
     from split_game_stats
     group by 1, 2
-)
+),
+{#-
+  Weekly style profile. Possession-normalized (per 75) rates describe how a
+  player plays, independent of minutes and efficiency. Only games before the
+  refresh cutoff count, and the same profile is also built at the previous
+  cutoff so the model can show week-over-week movement without stored state.
+-#}
+{% set refresh_weeks = similarity_refresh_weeks() %}
+similarity_window as (
+    select
+        {{ similarity_refresh_cutoff() }} as cutoff_date
+),
+similarity_windows as (
+    select
+        cutoff_date,
+        {{ similarity_days_before('cutoff_date', 7 * refresh_weeks) }} as previous_cutoff_date
+    from similarity_window
+),
+similarity_data_through as (
+    select
+        g.season,
+        max(g.game_date) as data_through_date
+    from {{ ref('fct_player_game_stats') }} g
+    cross join similarity_windows w
+    where g.game_date < w.cutoff_date
+    group by 1
+),
+style_game_base as (
+    select
+        season,
+        game_id,
+        game_date,
+        team_abbr,
+        player_id,
+        coalesce(cast(min as {{ float64_type() }}), 0) as minutes,
+        coalesce(pts, 0) as pts,
+        coalesce(fga, 0) as fga,
+        coalesce(fta, 0) as fta,
+        coalesce(fg3a, 0) as fg3a,
+        coalesce(ast, 0) as ast,
+        coalesce(tov, 0) as tov,
+        coalesce(oreb, 0) as oreb,
+        coalesce(dreb, 0) as dreb,
+        coalesce(stl, 0) as stl,
+        coalesce(blk, 0) as blk,
+        coalesce(pf, 0) as pf
+    from {{ ref('fct_player_game_stats') }}
+),
+style_team_game as (
+    select
+        season,
+        game_id,
+        team_abbr,
+        sum(fga) as team_fga,
+        sum(fta) as team_fta,
+        sum(oreb) as team_oreb,
+        sum(tov) as team_tov,
+        sum(ast) as team_ast,
+        sum(minutes) as team_minutes
+    from style_game_base
+    group by 1, 2, 3
+),
+style_player_game as (
+    select
+        b.*,
+        coalesce({{ safe_divide('b.minutes', 'nullif(t.team_minutes / 5.0, 0)') }}, 0) as on_court_share,
+        (t.team_fga + 0.44 * t.team_fta - t.team_oreb + t.team_tov)
+            * coalesce({{ safe_divide('b.minutes', 'nullif(t.team_minutes / 5.0, 0)') }}, 0) as player_possessions,
+        t.team_fga,
+        t.team_ast
+    from style_game_base b
+    inner join style_team_game t
+        on b.season = t.season
+       and b.game_id = t.game_id
+       and b.team_abbr = t.team_abbr
+){% for prefix, cutoff_column in [('', 'cutoff_date'), ('prev_', 'previous_cutoff_date')] %},
+{{ prefix }}style_profile_window as (
+    select
+        g.season,
+        g.player_id,
+        count(distinct g.game_id) as {{ prefix }}style_games,
+        round(sum(g.minutes), 1) as {{ prefix }}style_minutes_total,
+        {% for stat in ['pts', 'fga', 'fta', 'ast', 'tov', 'oreb', 'dreb', 'stl', 'blk', 'pf'] %}
+        round(75 * {{ safe_divide('sum(g.' ~ stat ~ ')', 'nullif(sum(g.player_possessions), 0)') }}, 3) as {{ prefix }}style_{{ stat }}_per75,
+        {% endfor %}
+        round({{ safe_divide('sum(g.fga)', 'nullif(sum(g.team_fga * g.on_court_share), 0)') }}, 4) as {{ prefix }}style_usage_share,
+        round({{ safe_divide('sum(g.ast)', 'nullif(sum(g.team_ast * g.on_court_share), 0)') }}, 4) as {{ prefix }}style_ast_share,
+        round({{ safe_divide('sum(g.fg3a)', 'nullif(sum(g.fga), 0)') }}, 4) as {{ prefix }}style_fg3a_rate,
+        round({{ safe_divide('sum(g.minutes)', 'nullif(count(distinct g.game_id), 0)') }}, 2) as {{ prefix }}style_minutes_per_game
+    from style_player_game g
+    cross join similarity_windows w
+    where g.game_date < w.{{ cutoff_column }}
+    group by 1, 2
+){% endfor %}
 select
     f.season,
-    {{ today }} as as_of_date,
+    {{ similarity_days_before('w.cutoff_date', 1) }} as as_of_date,
+    w.cutoff_date as similarity_cutoff_date,
+    w.previous_cutoff_date as similarity_previous_cutoff_date,
+    dt.data_through_date as similarity_data_through_date,
+    {{ refresh_weeks }} as similarity_refresh_weeks,
     f.player_id,
     f.player_name,
     coalesce(d.latest_team_abbr, c.latest_team_abbr, f.team_abbr) as team_abbr,
@@ -270,12 +366,24 @@ select
     d.weight_lbs,
     d.wingspan_inches,
     d.season_exp,
-    coalesce(c.games_sampled, f.season_games, 0) as games_sampled,
+    coalesce(st.style_games, 0) as games_sampled,
     case
-        when coalesce(c.games_sampled, f.season_games, 0) >= 10 then 'ready'
-        when coalesce(c.games_sampled, f.season_games, 0) >= 5 then 'limited_sample'
+        when coalesce(st.style_games, 0) >= 10 then 'ready'
+        when coalesce(st.style_games, 0) >= 5 then 'limited_sample'
         else 'insufficient_sample'
     end as sample_status,
+    {% for prefix in ['', 'prev_'] %}
+    {% set alias = 'st' if prefix == '' else 'pst' %}
+    coalesce({{ alias }}.{{ prefix }}style_games, 0) as {{ prefix }}style_games,
+    coalesce({{ alias }}.{{ prefix }}style_minutes_total, 0) as {{ prefix }}style_minutes_total,
+    {% for stat in ['pts', 'fga', 'fta', 'ast', 'tov', 'oreb', 'dreb', 'stl', 'blk', 'pf'] %}
+    {{ alias }}.{{ prefix }}style_{{ stat }}_per75,
+    {% endfor %}
+    {{ alias }}.{{ prefix }}style_usage_share,
+    {{ alias }}.{{ prefix }}style_ast_share,
+    {{ alias }}.{{ prefix }}style_fg3a_rate,
+    {{ alias }}.{{ prefix }}style_minutes_per_game,
+    {% endfor %}
     coalesce(c.avg_pts, 0) as season_avg_pts,
     coalesce(sp.season_avg_fga, 0) as season_avg_fga,
     coalesce(sp.season_fg_pct, 0) as season_fg_pct,
@@ -393,4 +501,13 @@ left join shot_location_profile sl
 left join season_split_profile h
     on f.season = h.season
    and f.player_id = h.player_id
+cross join similarity_windows w
+left join similarity_data_through dt
+    on f.season = dt.season
+left join style_profile_window st
+    on f.season = st.season
+   and f.player_id = st.player_id
+left join prev_style_profile_window pst
+    on f.season = pst.season
+   and f.player_id = pst.player_id
 where coalesce(c.games_sampled, f.season_games, 0) >= 3
