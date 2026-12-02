@@ -524,6 +524,39 @@ models:
       - name: second_half_pts_delta
       - name: second_half_min_delta
       - name: second_half_ts_delta
+      - name: similarity_cutoff_date
+        description: >-
+          First date excluded from the weekly style profile. Style features count
+          games before this Monday cutoff, so the model only changes once per
+          refresh cadence (var similarity_refresh_weeks, 1 or 2).
+        tests: [not_null]
+      - name: similarity_previous_cutoff_date
+        description: Cutoff of the prior refresh, used for week-over-week movement.
+        tests: [not_null]
+      - name: similarity_data_through_date
+        description: Latest game date included before the cutoff.
+      - name: similarity_refresh_weeks
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+                quote: false
+      - name: style_games
+        description: Games before the cutoff; drives sample_status and games_sampled.
+      - name: style_minutes_total
+      - name: style_pts_per75
+        description: Points per 75 estimated on-court possessions before the cutoff.
+      - name: style_usage_share
+        description: Share of team field-goal attempts while on court (estimated).
+      - name: style_ast_share
+        description: Share of team assists while on court (estimated).
+      - name: style_fg3a_rate
+      - name: style_minutes_per_game
+      - name: prev_style_games
+        description: >-
+          The same style profile at the previous cutoff. prev_style_* columns
+          mirror the style_* columns.
   - name: player_fantasy_rankings
     columns:
       - name: player_id
