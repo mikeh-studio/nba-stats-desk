@@ -2559,7 +2559,7 @@ def test_performance_page_redirects_to_ask_outside_publication_mode() -> None:
 
 
 def test_performance_page_smoke() -> None:
-    # The verified-publication workflow keeps its Performance view and tab.
+    # A direct link still opens the Performance view in publication mode.
     client = build_client()
     app.state.production_publication_enabled = True
     try:
@@ -2568,7 +2568,7 @@ def test_performance_page_smoke() -> None:
         app.state.production_publication_enabled = False
 
     assert response.status_code == 200
-    assert ">PERFORMANCE</a>" in response.text
+    assert 'href="/performance"' not in response.text
     assert "Performance" in response.text
     assert "/static/performance.js" in response.text
     assert f"performance.js?v={STATIC_VERSION}" in response.text
