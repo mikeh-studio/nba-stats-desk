@@ -26,16 +26,11 @@
           <span class="status">Status {{ player_detail.availability_state }}</span>
         {% endif %}
         <a class="button-link secondary" href="/compare?player_a_id={{ player_detail.player.player_id }}">Compare player</a>
-        <button
-          class="track-button secondary"
-          type="button"
-          data-track-button
-          data-player-id="{{ player_detail.player.player_id }}"
-        >
-          Track player
-        </button>
       </div>
     </div>
+    {% with bio_player_id=player_detail.player.player_id, bio_season=season %}
+      {% include "player_bio.html" %}
+    {% endwith %}
     {% set headline_stats = player_detail.stat_percentiles | selectattr("direction", "equalto", "higher") | list %}
     {% if player_detail.panel_states.stat_percentiles == "fresh" and headline_stats %}
       <dl class="profile-stats" aria-label="{{ season }} per-game averages">
@@ -65,7 +60,7 @@
     {% if player_detail.availability_state != "fresh" %}
       <div class="notice">
         <strong>This player is not currently ranked.</strong>
-        <p>{{ player_detail.availability_reason }}. Tracking still works, and compare can still show the limitation explicitly if enough identity data exists.</p>
+        <p>{{ player_detail.availability_reason }}. Compare can show this limitation when enough identity data is available.</p>
       </div>
     {% endif %}
   </section>
@@ -89,7 +84,7 @@
         {% else %}
           <div class="empty-state">
             <strong>Summary highlights are not available for this player yet.</strong>
-            <p class="meta">You can still track this player and review their game logs, recent windows, and profile comparisons below.</p>
+            <p class="meta">Review the game logs, recent windows, and profile comparisons below.</p>
           </div>
         {% endif %}
         <div class="chip-row">

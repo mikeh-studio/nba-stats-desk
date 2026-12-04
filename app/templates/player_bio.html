@@ -1,0 +1,8 @@
+<section class="player-bio" aria-label="NBA player bio" data-player-bio data-player-id="{{ bio_player_id }}" data-season="{{ bio_season }}">
+  <p class="meta" data-bio-status role="status">Loading NBA bio…</p>
+  <dl hidden>
+    {% for key, label in [("height", "Height"), ("weight", "Weight"), ("college", "College / last attended"), ("country", "Country"), ("age", "Age"), ("draft_year", "Year drafted")] %}
+    <div><dt>{{ label }}</dt><dd data-bio-field="{{ key }}">—</dd></div>
+    {% endfor %}
+  </dl>
+</section>

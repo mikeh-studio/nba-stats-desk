@@ -240,6 +240,13 @@ function renderHealthStatus(node, payload) {
 let healthStatusStarted = false;
 
 async function setupHealthStatus() {
+  if (document.querySelector("#player-content")) {
+    const disclosure = document.querySelector("details[data-publication-health]");
+    if (disclosure && !disclosure.open) {
+      disclosure.addEventListener("toggle", setupHealthStatus, { once: true });
+      return;
+    }
+  }
   if (healthStatusStarted) {
     return;
   }
@@ -656,6 +663,7 @@ const TREND_STATS = {
   stl: { label: "STL" },
   blk: { label: "BLK" },
   tov: { label: "TOV" },
+  min: { label: "MIN" },
 };
 
 function formatChartNumber(value) {
@@ -665,34 +673,37 @@ function formatChartNumber(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
-function buildTrendTooltip(point, stat, baselineValue, width) {
-  const tooltipWidth = 154;
+function buildTrendTooltip(point, stat, baselineValue, width, baselineLabel) {
+  const tooltipWidth = point.matchup ? 208 : 154;
   const tooltipHeight = baselineValue === null ? 42 : 56;
   const x = Math.min(width - tooltipWidth - 8, Math.max(8, point.x - tooltipWidth / 2));
   const y = point.y - tooltipHeight - 12 < 8 ? point.y + 14 : point.y - tooltipHeight - 12;
   const baselineText =
     baselineValue === null
       ? ""
-      : `<text class="trend-tooltip-text" x="${x + 10}" y="${y + 47}">Lg avg ${formatChartNumber(baselineValue)}</text>`;
+      : `<text class="trend-tooltip-text" x="${x + 10}" y="${y + 47}">${baselineLabel} ${formatChartNumber(baselineValue)}</text>`;
   return `
     <g class="trend-tooltip">
       <rect class="trend-tooltip-box" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${tooltipWidth}" height="${tooltipHeight}" rx="8" />
-      <text class="trend-tooltip-text" x="${x + 10}" y="${y + 18}">${escHtml(point.date)}</text>
+      <text class="trend-tooltip-text" x="${x + 10}" y="${y + 18}">${escHtml(point.date)}${point.matchup ? " · " + escHtml(point.matchup) : ""}</text>
       <text class="trend-tooltip-text" x="${x + 10}" y="${y + 33}">${escHtml(stat.label)} ${formatChartNumber(point.value)}</text>
       ${baselineText}
     </g>
   `;
 }
 
-function buildTrendSvg(games, statKey, baselines = {}) {
+function buildTrendSvg(games, statKey, baselines = {}, seasonTrend = false) {
   const stat = TREND_STATS[statKey] || TREND_STATS.pts;
-  const baselineValue = Number(baselines[statKey]?.value);
+  const baselineLabel = seasonTrend ? "Season average" : "League average";
+  const rawBaseline = baselines[statKey]?.value;
+  const baselineValue = rawBaseline == null ? NaN : Number(rawBaseline);
   const hasBaseline = Number.isFinite(baselineValue);
   const values = games
     .map((game, index) => ({
       index,
       date: game.game_date,
-      value: Number(game[statKey]),
+      value: game[statKey] == null ? NaN : Number(game[statKey]),
+      matchup: game.matchup,
     }))
     .filter((point) => Number.isFinite(point.value));
   if (values.length === 0) {
@@ -711,11 +722,15 @@ function buildTrendSvg(games, statKey, baselines = {}) {
   );
   const yMax = Math.max(1, Math.ceil(maxValue * 1.15));
   const bottom = pad.top + innerHeight;
+  const firstDay = Date.parse(values[0].date);
+  const daySpan = Date.parse(values[values.length - 1].date) - firstDay;
   const points = values.map((point, index) => {
     const x =
       values.length === 1
         ? pad.left + innerWidth / 2
-        : pad.left + (index / (values.length - 1)) * innerWidth;
+        : pad.left + (seasonTrend && daySpan > 0
+          ? (Date.parse(point.date) - firstDay) / daySpan
+          : index / (values.length - 1)) * innerWidth;
     const y = bottom - (point.value / yMax) * innerHeight;
     return { ...point, x, y };
   });
@@ -724,17 +739,18 @@ function buildTrendSvg(games, statKey, baselines = {}) {
   const baselineY = hasBaseline
     ? bottom - (baselineValue / yMax) * innerHeight
     : null;
-  const baselineLabelY = hasBaseline ? Math.max(14, baselineY - 7) : null;
+  const legend = hasBaseline
+    ? `<div class="trend-legend">${baselineLabel} <strong>${baselineValue.toFixed(1)} ${stat.label}</strong></div>`
+    : "";
   const baselineMarkup = hasBaseline
     ? `
       <line class="trend-baseline" x1="${pad.left}" y1="${baselineY.toFixed(1)}" x2="${width - pad.right}" y2="${baselineY.toFixed(1)}" />
-      <text class="trend-baseline-label" x="${width - pad.right}" y="${baselineLabelY.toFixed(1)}" text-anchor="end">League avg ${formatChartNumber(baselineValue)}</text>
     `
     : "";
-  const grid = [0, 0.25, 0.5, 0.75, 1]
-    .map((ratio) => {
-      const y = bottom - ratio * innerHeight;
-      const label = Math.round(yMax * ratio);
+  const gridStep = Math.ceil(yMax / 4);
+  const grid = Array.from({ length: Math.floor(yMax / gridStep) + 1 }, (_, i) => i * gridStep)
+    .map((label) => {
+      const y = bottom - (label / yMax) * innerHeight;
       return `
         <line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.08)" />
         <text class="trend-axis" x="12" y="${(y + 4).toFixed(1)}">${label}</text>
@@ -746,7 +762,7 @@ function buildTrendSvg(games, statKey, baselines = {}) {
       (point) => `
         <g class="trend-point" tabindex="0" aria-label="${escHtml(point.date)} ${escHtml(stat.label)} ${formatChartNumber(point.value)}">
           <circle class="trend-dot" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5" />
-          ${buildTrendTooltip(point, stat, hasBaseline ? baselineValue : null, width)}
+          ${buildTrendTooltip(point, stat, !seasonTrend && hasBaseline ? baselineValue : null, width, baselineLabel)}
         </g>
       `
     )
@@ -755,6 +771,7 @@ function buildTrendSvg(games, statKey, baselines = {}) {
   const lastDate = values[values.length - 1]?.date || "";
 
   return `
+    ${legend}
     <svg role="img" aria-label="${escHtml(stat.label)} game trend" viewBox="0 0 ${width} ${height}">
       ${grid}
       <polygon class="trend-area" points="${areaPoints}" />
@@ -770,9 +787,10 @@ function buildTrendSvg(games, statKey, baselines = {}) {
 
 function setupPlayerTrendCharts() {
   document.querySelectorAll("[data-player-trend-chart]").forEach((chart) => {
-    if (!(chart instanceof HTMLElement)) {
+    if (!(chart instanceof HTMLElement) || chart.dataset.trendReady) {
       return;
     }
+    chart.dataset.trendReady = "true";
     const dataNode = chart.querySelector("[data-trend-data]");
     const baselineNode = chart.querySelector("[data-baseline-data]");
     let games = [];
@@ -787,16 +805,17 @@ function setupPlayerTrendCharts() {
     } catch {
       baselines = {};
     }
-    const group = chart.closest("[data-tab-group]") || document;
+    const group = chart.closest("[data-tab-group], article") || document;
     const controls = group.querySelector("[data-player-trend-controls]");
     const render = (statKey) => {
-      chart.innerHTML = buildTrendSvg(games, statKey, baselines);
+      chart.innerHTML = buildTrendSvg(games, statKey, baselines, chart.hasAttribute("data-season-trend"));
     };
     if (controls) {
       controls.querySelectorAll("[data-stat-key]").forEach((button) => {
         button.addEventListener("click", () => {
           controls.querySelectorAll("[data-stat-key]").forEach((item) => {
             item.classList.toggle("is-active", item === button);
+            item.setAttribute("aria-pressed", String(item === button));
           });
           render(button.dataset.statKey || "pts");
         });
@@ -817,7 +836,45 @@ export function initPlayerContent() {
   }
 }
 
+function setupPlayerLinkPrefetch() {
+  if (!document.body.hasAttribute("data-player-prefetch") || navigator.connection?.saveData) return;
+  const selector = "[data-player-search-results] [data-profile-url], a.player-directory-card, [data-comps-list] a";
+  let timer, target, lastUrl, lastStart = 0, pending = false;
+  function enter(event) {
+    const link = event.target.closest?.(selector);
+    if (!link || link === target || event.pointerType === "touch") return;
+    clearTimeout(timer);
+    target = link;
+    timer = setTimeout(async () => {
+      const url = new URL(link.dataset.profileUrl || link.href, location.href);
+      if (pending || url.origin !== location.origin || !/^\/players\/\d+$/.test(url.pathname)) return;
+      url.pathname += "/content";
+      if (lastUrl === url.href && performance.now() - lastStart < 5000) return;
+      pending = true;
+      lastUrl = url.href;
+      lastStart = performance.now();
+      try {
+        // Share server-side validation with navigation. The destination still
+        // checks current eligibility before rendering any player facts.
+        await fetch(url, { headers: { "X-Player-Prefetch": "1" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+      } catch { /* A normal navigation can retry. */ }
+      finally { pending = false; }
+    }, event.type === "focusin" ? 0 : 100);
+  }
+  function leave(event) {
+    if (target?.contains(event.target) && !target.contains(event.relatedTarget)) {
+      clearTimeout(timer);
+      target = null;
+    }
+  }
+  document.addEventListener("pointerover", enter);
+  document.addEventListener("pointerout", leave);
+  document.addEventListener("focusin", enter);
+  document.addEventListener("focusout", leave);
+}
+
 export function initWorkbench() {
+  setupPlayerLinkPrefetch();
   setupHealthStatus();
   setupTrackButtons();
   setupCompareSearch();

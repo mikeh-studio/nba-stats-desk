@@ -13,7 +13,7 @@
   <button id="player-load-retry" class="button" type="button" hidden>Try again</button>
   <a href="/players" class="button-link secondary">Back to players</a>
 </section>
-<div id="player-content" data-player-id="{{ player_id }}"{% if publication_scope %} data-content-url="{{ publication_scope.url('/content') }}"{% endif %} aria-busy="true"></div>
+<div id="player-content" data-player-id="{{ player_id }}"{% if prefetch_profile_extras %} data-prefetch-season="{{ season }}"{% endif %}{% if publication_scope %} data-content-url="{{ publication_scope.url('/content') }}"{% endif %} aria-busy="true"></div>
 <noscript><p>This profile requires JavaScript to load its statistics.</p></noscript>
 <script type="module" src="/static/player-loading.js?v={{ static_version }}"></script>
 {% endif %}
