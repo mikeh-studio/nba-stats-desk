@@ -798,12 +798,60 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             assert pid == production.envelope["manifest"]["publication_id"]
             finder = c.get("/players")
             assert "data-publication-search" in finder.text
-            assert "PERFORMANCE" in finder.text
+            assert 'href="/performance"' not in finder.text
             found = c.get("/api/players/search", params={"q": "Test Player A"})
             assert found.status_code == 200
             assert found.headers["X-Publication-ID"] == pid
             profile_url = found.json()["items"][0]["profile_url"]
             assert profile_url == f"/players/101?season=2026-27&publication_id={pid}"
+            season_profile = c.get(
+                "/players/101/content",
+                params={"season": "2026-27", "publication_id": pid},
+            )
+            assert season_profile.status_code == 200
+            hint = c.get(
+                "/players/101/content",
+                params={"season": "2026-27", "publication_id": pid},
+                headers={"X-Player-Prefetch": "1"},
+            )
+            assert hint.status_code == 204 and hint.content == b""
+            assert hint.headers["Cache-Control"] == "no-store"
+            assert 'id="player-game-log">Game Log<' in season_profile.text
+            assert (
+                season_profile.text.index('id="player-game-log"')
+                < season_profile.text.index('id="player-game-trend"')
+                < season_profile.text.index('id="similar-player-title"')
+            )
+            filtered = c.get(
+                "/players/101/content",
+                params={
+                    "season": "2026-27",
+                    "publication_id": pid,
+                    "first": "2026-10-21",
+                    "last": "2026-10-21",
+                },
+            )
+            assert filtered.status_code == 200
+            trend = filtered.context["profile"]
+            assert [(g["game_date"], g["pts"]) for g in trend["trend_games"]] == [
+                ("2026-10-21", 0)
+            ]
+            assert trend["trend_baselines"]["pts"]["value"] == 5
+            for key in ("stl", "blk"):
+                assert f'data-stat-key="{key}"' in filtered.text
+                assert trend["trend_games"][0][key] == trend["game_log"][0][key]
+                assert (
+                    trend["trend_baselines"][key]["value"]
+                    == trend["summary"][key]["value"]
+                )
+            assert (
+                'data-profile-comps data-previous-season="2025-26"'
+                in season_profile.text
+            )
+            assert "https://cdn.nba.com/logos/nba/" in season_profile.text
+            assert 'aria-label="NBA player bio"' in season_profile.text
+            assert 'data-bio-field="country"' in season_profile.text
+            assert "https://www.nba.com/player/101" not in season_profile.text
             game_scope = {
                 "season": "2026-27",
                 "publication_id": pid,
@@ -811,7 +859,7 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             }
             shell = c.get("/players/101", params=game_scope, follow_redirects=False)
             assert shell.status_code == 200
-            assert "PERFORMANCE" in shell.text
+            assert 'href="/performance"' not in shell.text
             assert "data-publication-player" not in shell.text
             assert (
                 f'data-content-url="/players/101/content?season=2026-27&amp;publication_id={pid}&amp;game_id=0022600001"'
@@ -820,6 +868,8 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             fragment = c.get("/players/101/content", params=game_scope)
             assert fragment.status_code == 200
             assert fragment.headers["X-Publication-ID"] == pid
+            assert "data-profile-comps" not in fragment.text
+            assert "data-season-trend" not in fragment.text
             assert "Test Player A" in fragment.text and "2026-10-20" in fragment.text
             assert "How+did+Test+Player+A+play+against+" in fragment.text
             assert "+on+2026-10-20+%28Regular+Season%29%3F" in fragment.text
