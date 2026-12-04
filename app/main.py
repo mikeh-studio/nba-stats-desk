@@ -2506,16 +2506,40 @@ def api_ask_highlights(
 
     token = _repo_cache_token(repo)
     trending: dict[str, Any] | None = None
+    reader = (
+        getattr(repo, "ask_publication_source", None)
+        if current_season() == DEFAULT_SEASON
+        else None
+    )
     try:
-        # Same key and arguments as /api/what-changed, so the homepage shares
-        # that server-side cache instead of rebuilding the league payload.
-        trending = _get_cached_payload(
-            (token, "what_changed", "four_games", "Regular Season", None),
-            900,
-            lambda: repo.get_what_changed(
-                period="four_games", season_type="Regular Season", as_of=None
-            ),
-        )
+        published = reader(None) if reader else None
+        if published is not None:
+            from app.what_changed import build_what_changed
+
+            if (
+                published.season != current_season()
+                or published.phase != "Regular Season"
+                or not published.evidence.complete
+                or not published.evidence.cohort_complete
+            ):
+                raise WhatChangedUnavailable(
+                    "Complete regular-season publication required"
+                )
+            trending = _get_cached_payload(
+                (token, "published_highlights", published.publication_id),
+                900,
+                lambda: build_what_changed(list(published.evidence.rows), None),
+            )
+        else:
+            # Same key and arguments as /api/what-changed, so the homepage shares
+            # that server-side cache instead of rebuilding the league payload.
+            trending = _get_cached_payload(
+                (token, "what_changed", "four_games", "Regular Season", None),
+                900,
+                lambda: repo.get_what_changed(
+                    period="four_games", season_type="Regular Season", as_of=None
+                ),
+            )
     except Exception:  # noqa: BLE001 - optional homepage highlight
         app_logger.warning("Ask highlights: trending source unavailable", exc_info=True)
     role_shift: dict[str, Any] | None = None
@@ -2530,7 +2554,10 @@ def api_ask_highlights(
         app_logger.warning(
             "Ask highlights: role-change source unavailable", exc_info=True
         )
-    _set_public_cache_header(response, 300)
+    if reader:
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        _set_public_cache_header(response, 300)
     return build_ask_highlights(trending, role_shift)
 
 

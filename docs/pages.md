@@ -41,7 +41,7 @@ data. The verified-publication mode keeps its Performance view and tab.
 - `/api/performance/initial`
 - `/api/performance/players`
 - `/api/performance/players/{player_id}`
-- `/api/ask/highlights` (Ask "This week" strip; cached 5 minutes)
+- `/api/ask/highlights` (Ask "This week" strip, with a five-minute HTTP cache for warehouse reads and no HTTP caching for publication reads)
 - `/api/similarity-map`
 - `/api/similarity-map/neighbors/{player_id}`
 - `/api/similarity-map/orbit/{player_id}`
@@ -760,7 +760,7 @@ existing controls and values; the browser never reconstructs distributions.
 
 The Trending page is retired; `/api/what-changed` still serves its data, and
 the Ask homepage highlight reads the top three surging players (last four team
-games) from it. The former **Trending** page (`/what-changed`) supported basketball analysis and fantasy research through
+games). For the active season, a configured production reader supplies the verified release and checks authority on every request. Other seasons use their warehouse tables. The former **Trending** page (`/what-changed`) supported basketball analysis and fantasy research through
 league-wide Top Performers and Surging lists. It describes observed box scores;
 it does not predict future performance or implement league-specific scoring.
 
