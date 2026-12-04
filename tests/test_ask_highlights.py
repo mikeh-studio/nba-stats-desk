@@ -175,3 +175,35 @@ def test_highlights_share_the_trending_cache_with_what_changed():
         app.dependency_overrides.clear()
 
     assert repo.trending_calls == 1
+
+
+def test_published_highlights_recheck_authority_on_cache_hit(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.seasons import DEFAULT_SEASON
+
+    repo = _Repo(shift_error=True)
+    published = SimpleNamespace(
+        publication_id="pub_fixture",
+        season=DEFAULT_SEASON,
+        phase="Regular Season",
+        evidence=SimpleNamespace(complete=True, cohort_complete=True, rows=[]),
+    )
+    repo.ask_publication_source = lambda _: published
+    monkeypatch.setattr(
+        "app.what_changed.build_what_changed", lambda rows, injury: TRENDING
+    )
+    try:
+        client = _client(repo)
+        first = client.get("/api/ask/highlights")
+        assert len(first.json()["items"]) == 3
+        assert first.headers["cache-control"] == "no-store"
+
+        def revoked(_):
+            raise ValueError("Source revoked")
+
+        repo.ask_publication_source = revoked
+        assert client.get("/api/ask/highlights").json()["items"] == []
+        assert repo.trending_calls == 0
+    finally:
+        app.dependency_overrides.clear()
