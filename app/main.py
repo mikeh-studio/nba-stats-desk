@@ -91,7 +91,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261202-comps-review-fixes"
+STATIC_VERSION = "20261203-fast-player"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -413,6 +413,10 @@ async def _published_player_request(request: Request, path: str):
         return False
     state = request.app.state
     if not getattr(state, "production_publication_enabled", False):
+        return False
+    # The canonical HTML shell contains no player facts. Its content request
+    # selects and verifies the current serving mode when the browser asks for data.
+    if not request.query_params and re.fullmatch(r"/players/\d+", path):
         return False
     # Explicit publication links stay on the publication path even in legacy mode.
     pinned = bool(_PLAYER_PAGE_PATH.fullmatch(path)) and (
@@ -1562,6 +1566,15 @@ def player_shell(
             "player_id": player_id,
             "published_profile": published,
             "publication_scope": publication_scope,
+            "prefetch_profile_extras": (
+                getattr(request.app.state, "production_publication_enabled", False)
+                and not request.query_params
+            )
+            or (
+                publication_scope
+                and not publication_scope.game_id
+                and not publication_scope.first
+            ),
         },
         status_code=404 if published and publication_scope is None else 200,
         headers={"Cache-Control": "no-store"} if published else None,
@@ -1572,6 +1585,8 @@ async def _published_player_page(
     player_id: int,
     request: Request,
 ) -> Response:
+    from app.serving.production_application import PLAYER_TIMINGS
+
     status = 200
     profile = None
     headers = {"Cache-Control": "no-store"}
@@ -1587,7 +1602,18 @@ async def _published_player_page(
                 or request.scope.get("published_player_mode") != "production"
             ):
                 raise ValueError("Published player reader unavailable")
-            release = await read_player(player_id, scope.season, scope.publication_id)
+            timings: list[str] = []
+            handle = PLAYER_TIMINGS.set(timings)
+            try:
+                release = await read_player(
+                    player_id, scope.season, scope.publication_id
+                )
+            finally:
+                PLAYER_TIMINGS.reset(handle)
+            if timings:
+                headers["Server-Timing"] = ", ".join(timings)
+            if request.headers.get("x-player-prefetch") == "1":
+                return Response(status_code=204, headers=headers)
             profile = scope.view(release)
             headers["X-Publication-ID"] = profile["publication_id"]
         except HTTPException as exc:
@@ -1615,6 +1641,8 @@ async def player_page(
 ) -> Response:
     if request.scope.get("published_player_read"):
         return await _published_player_page(player_id, request)
+    if request.headers.get("x-player-prefetch") == "1":
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
     return await run_in_threadpool(
         _standard_player_page, player_id, request, repo, candidate
     )
@@ -2506,16 +2534,40 @@ def api_ask_highlights(
 
     token = _repo_cache_token(repo)
     trending: dict[str, Any] | None = None
+    reader = (
+        getattr(repo, "ask_publication_source", None)
+        if current_season() == DEFAULT_SEASON
+        else None
+    )
     try:
-        # Same key and arguments as /api/what-changed, so the homepage shares
-        # that server-side cache instead of rebuilding the league payload.
-        trending = _get_cached_payload(
-            (token, "what_changed", "four_games", "Regular Season", None),
-            900,
-            lambda: repo.get_what_changed(
-                period="four_games", season_type="Regular Season", as_of=None
-            ),
-        )
+        published = reader(None) if reader else None
+        if published is not None:
+            from app.what_changed import build_what_changed
+
+            if (
+                published.season != current_season()
+                or published.phase != "Regular Season"
+                or not published.evidence.complete
+                or not published.evidence.cohort_complete
+            ):
+                raise WhatChangedUnavailable(
+                    "Complete regular-season publication required"
+                )
+            trending = _get_cached_payload(
+                (token, "published_highlights", published.publication_id),
+                900,
+                lambda: build_what_changed(list(published.evidence.rows), None),
+            )
+        else:
+            # Same key and arguments as /api/what-changed, so the homepage shares
+            # that server-side cache instead of rebuilding the league payload.
+            trending = _get_cached_payload(
+                (token, "what_changed", "four_games", "Regular Season", None),
+                900,
+                lambda: repo.get_what_changed(
+                    period="four_games", season_type="Regular Season", as_of=None
+                ),
+            )
     except Exception:  # noqa: BLE001 - optional homepage highlight
         app_logger.warning("Ask highlights: trending source unavailable", exc_info=True)
     role_shift: dict[str, Any] | None = None
@@ -2530,8 +2582,34 @@ def api_ask_highlights(
         app_logger.warning(
             "Ask highlights: role-change source unavailable", exc_info=True
         )
-    _set_public_cache_header(response, 300)
+    if reader:
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        _set_public_cache_header(response, 300)
     return build_ask_highlights(trending, role_shift)
+
+
+@app.get("/api/players/{player_id}/bio")
+def api_player_bio(
+    player_id: int,
+    repo: Annotated[WarehouseRepository, Depends(get_repository)],
+) -> dict:
+    from app.agent.source_policy import get_source_policy
+
+    if get_source_policy(getattr(repo, "source_policy", None)) is None:
+        preloaded = getattr(repo, "preloaded_player_bio", None)
+        if preloaded is not None and (bio := preloaded(player_id)) is not None:
+            return bio
+        bio = _get_cached_payload(
+            (_repo_cache_token(repo), "player_bio", player_id),
+            PLAYER_DETAIL_CACHE_TTL_SECONDS,
+            lambda: repo.get_player_bio(player_id),
+        )
+    else:
+        bio = repo.get_player_bio(player_id)
+    if bio is None:
+        raise HTTPException(status_code=404, detail="Player biography unavailable.")
+    return bio
 
 
 @app.get("/api/similarity-map")
@@ -2539,6 +2617,13 @@ def api_similarity_map(
     repo: Annotated[WarehouseRepository, Depends(get_repository)],
 ) -> dict:
     return repo.get_similarity_map()
+
+
+@app.get("/api/players/{player_id}/matches")
+def api_profile_matches(
+    player_id: int, repo: Annotated[WarehouseRepository, Depends(get_repository)]
+) -> dict:
+    return repo.get_profile_matches(player_id)
 
 
 @app.get("/api/similarity-map/neighbors/{player_id}")
