@@ -408,11 +408,16 @@ def create_core_application(
         check_published_player_release(season)
         return player(pid)
 
+    def season_player_ids(season):
+        check_published_player_release(season)
+        return tuple(identities)
+
     def published_search(q, season):
         check_published_player_release(season)
         return search(q)
 
     app.state.published_player = published_player
+    app.state.season_player_ids = season_player_ids
     app.state.published_search = published_search
 
     @app.get("/api/health")

@@ -7,8 +7,10 @@ Rehearsal receipts and caller-authored relation maps are never accepted.
 import json
 import re
 import threading
+import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 
 from starlette.responses import JSONResponse
 
@@ -18,6 +20,10 @@ from app.serving.cutover import publication_token
 from app.serving.production_workers import PublicationWorkers
 from app.serving.publication import Resolver, ordered
 from app.serving.publication_contract import digest, timestamp
+
+# The player response reports durations only. Worker threads never publish
+# table references, release identifiers or warehouse errors in this header.
+PLAYER_TIMINGS = ContextVar("player_timings", default=None)
 
 
 class ProductionApplication:
@@ -41,16 +47,31 @@ class ProductionApplication:
 
     def release(self, token):
         if token is None:
-            token = self.controls.get("pointer", self.active_id)
+            return self.controls.get(
+                "active",
+                self._active_release,
+                alias=lambda envelope: (
+                    "release",
+                    envelope["manifest"]["publication_id"],
+                ),
+            )
         return self.controls.get(("release", token), lambda: self._release(token))
 
-    def active_id(self):
+    def _active_release(self):
+        start = time.monotonic()
+        control = f"{self.project}.{self.namespace}_control"
         rows = self.query(
-            f"SELECT active_id FROM `{self.project}.{self.namespace}_control.pointer` WHERE slot='main'"
+            f"""SELECT p.active_id, r.eligible, r.revoked, r.manifest, r.manifest_digest
+                FROM `{control}.pointer` AS p
+                LEFT JOIN `{control}.releases` AS r ON r.publication_id = p.active_id
+                WHERE p.slot = 'main' LIMIT 2"""
         )
         if len(rows) != 1:
             raise ValueError("production pointer unavailable")
-        return rows[0]["active_id"]
+        envelope = self._validate_release(rows, rows[0]["active_id"])
+        if (timings := PLAYER_TIMINGS.get()) is not None:
+            timings.append(f"registry;dur={(time.monotonic() - start) * 1000:.0f}")
+        return envelope
 
     def _release(self, token):
         from google.cloud import bigquery
@@ -61,7 +82,16 @@ class ProductionApplication:
             f"SELECT * FROM `{self.project}.{self.namespace}_control.releases` WHERE publication_id=@id",
             [bigquery.ScalarQueryParameter("id", "STRING", token)],
         )
-        if len(rows) != 1 or not rows[0]["eligible"] or rows[0]["revoked"]:
+        return self._validate_release(rows, token)
+
+    def _validate_release(self, rows, token):
+        if not re.fullmatch(r"pub_[0-9a-f]{16}", token or ""):
+            raise ValueError("invalid publication")
+        if (
+            len(rows) != 1
+            or rows[0]["eligible"] is not True
+            or rows[0]["revoked"] is not False
+        ):
             raise ValueError("production release unavailable")
         envelope = json.loads(rows[0]["manifest"])
         if digest(envelope) != rows[0]["manifest_digest"]:
@@ -83,7 +113,11 @@ class ProductionApplication:
         )
 
     def _tables(self, manifest):
+        timings = PLAYER_TIMINGS.get()
+        start = time.monotonic()
+
         def read(asset):
+            asset_start = time.monotonic()
             table = self.client.get_table(asset["relation"], timeout=30)
             if (
                 table.table_type != "SNAPSHOT"
@@ -94,19 +128,31 @@ class ProductionApplication:
                 )
             ):
                 raise ValueError("production snapshot unavailable")
-            return asset["name"], table
+            return asset["name"], table, (time.monotonic() - asset_start) * 1000
 
         assets = manifest["assets"]
         if not assets:
             raise ValueError("production snapshot unavailable")
         # The release schema bounds the asset set. Keep concurrency bounded and
         # require every metadata read to pass before returning any table mapping.
-        with ThreadPoolExecutor(max_workers=min(6, len(assets))) as pool:
-            return dict(pool.map(read, assets))
+        # Only table descriptors are fetched here. Content downloads below
+        # retain their smaller worker limit.
+        with ThreadPoolExecutor(max_workers=min(16, len(assets))) as pool:
+            results = list(pool.map(read, assets))
+        if timings is not None:
+            timings.append(f"snapshots;dur={(time.monotonic() - start) * 1000:.0f}")
+            timings.extend(
+                f"snapshot_{i};dur={elapsed:.0f}"
+                for i, (_, _, elapsed) in enumerate(results)
+            )
+        return {name: table for name, table, _ in results}
 
     def application(self, token):
         # Fail closed before warehouse reads, but never prevent legacy startup.
+        start = time.monotonic()
         self.authority.policy("serving")
+        if (timings := PLAYER_TIMINGS.get()) is not None:
+            timings.append(f"source;dur={(time.monotonic() - start) * 1000:.0f}")
         envelope = self.release(token)
         manifest, binding = envelope["manifest"], envelope["binding"]
         key = (

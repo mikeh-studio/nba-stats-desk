@@ -2,6 +2,7 @@
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.serving.control_cache import ControlCache
@@ -82,6 +83,7 @@ class SourceAuthority:
         self.policy_digest, self.clock = policy_digest, clock
         self.storage_client = storage_client
         self.documents = ControlCache(cache_ttl)
+        self._document_bytes = {}
 
     def read_document(self, location):
         if isinstance(location, Path):
@@ -105,12 +107,23 @@ class SourceAuthority:
                 or blob.generation is None
             ):
                 raise ValueError("production registry size or generation unavailable")
+            # A generation identifies immutable bytes. Even on a hit, the live
+            # metadata read above must succeed and the policy deadlines below apply.
+            cached = self._document_bytes.get(location)
+            if cached is not None and cached[:2] == (blob.generation, blob.size):
+                return json.loads(cached[2])
             data = blob.download_as_bytes(
                 if_generation_match=blob.generation, timeout=30
             )
             if len(data) != blob.size:
                 raise ValueError("production registry changed")
-            return json.loads(data)
+            parsed = json.loads(data)
+            if self.documents.ttl and location in (
+                self.policy_path,
+                self.registry_path,
+            ):
+                self._document_bytes[location] = blob.generation, blob.size, data
+            return parsed
         except Exception as exc:
             raise ValueError("production registry unavailable") from exc
 
@@ -134,8 +147,17 @@ class SourceAuthority:
         return policy, registry
 
     def _policy(self, use):
-        policy = self.read_document(self.policy_path)
-        registry = self.read_document(self.registry_path)
+        if (
+            self.documents.ttl
+            and isinstance(self.policy_path, str)
+            and isinstance(self.registry_path, str)
+        ):
+            policy, registry = self.documents.get(
+                "policy_and_registry", self._cloud_policy_pair
+            )
+        else:
+            policy = self.read_document(self.policy_path)
+            registry = self.read_document(self.registry_path)
         now = timestamp(self.clock())
         if (
             digest(policy) != self.policy_digest
@@ -178,6 +200,18 @@ class SourceAuthority:
             raise ValueError("production source authority unavailable")
         weekly_scope(policy["scope"])
         return policy, registry
+
+    def _cloud_policy_pair(self):
+        # Both documents must pass the checks in _policy on every request.
+        # Start their common cache lease before either remote metadata read.
+        if self.storage_client is None:
+            from google.cloud import storage
+
+            self.storage_client = storage.Client()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self._read_cloud_document, self.policy_path)
+            registry = self._read_cloud_document(self.registry_path)
+            return pending.result(), registry
 
     def check(self, manifest, binding):
         self.verify_release(manifest, binding)

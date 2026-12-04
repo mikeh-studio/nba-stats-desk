@@ -14,7 +14,11 @@ class ControlCache:
         self.entries = OrderedDict()
         self.lock = threading.Lock()
 
-    def get(self, key, load):
+    def discard(self, key):
+        with self.lock:
+            self.entries.pop(key, None)
+
+    def get(self, key, load, *, alias=None):
         if not self.ttl:
             return load()
         with self.lock:
@@ -26,7 +30,12 @@ class ControlCache:
             # Timestamp before loading: a slow remote call consumes its lease.
             deadline = self.timer() + self.ttl
             value = load()
-            self.entries[key] = deadline, copy.deepcopy(value)
+            entry = deadline, copy.deepcopy(value)
+            self.entries[key] = entry
+            if alias is not None:
+                alias_key = alias(value)
+                self.entries[alias_key] = entry
+                self.entries.move_to_end(alias_key)
             while len(self.entries) > self.limit:
                 self.entries.popitem(last=False)
             return value
