@@ -23,7 +23,9 @@ from app.serving.publication_contract import digest, timestamp
 
 # The player response reports durations only. Worker threads never publish
 # table references, release identifiers or warehouse errors in this header.
-PLAYER_TIMINGS = ContextVar("player_timings", default=None)
+PLAYER_TIMINGS: ContextVar[list[str] | None] = ContextVar(
+    "player_timings", default=None
+)
 
 
 class ProductionApplication:
