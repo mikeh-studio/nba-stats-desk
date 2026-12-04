@@ -163,6 +163,8 @@ def rank_neighbors(
             vector = (
                 overall_vectors[row_id]
                 if overall_vectors is not None
+                and row_id is not None
+                and row_id in overall_vectors
                 else unit_vector(row, feature_set, families=None)
             )
             distance = sqrt(

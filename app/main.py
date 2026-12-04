@@ -1602,7 +1602,7 @@ async def _published_player_page(
                 or request.scope.get("published_player_mode") != "production"
             ):
                 raise ValueError("Published player reader unavailable")
-            timings = []
+            timings: list[str] = []
             handle = PLAYER_TIMINGS.set(timings)
             try:
                 release = await read_player(
