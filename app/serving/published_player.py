@@ -91,7 +91,8 @@ class PublishedPlayerScope:
             raise ValueError("Published player release unavailable")
 
         player_name = identity["player_name"]
-        game_log = release["data"]["game_log"]
+        all_games = release["data"]["game_log"]
+        game_log = all_games
         game = None
         played = None
         source_first, source_last = (
@@ -140,8 +141,14 @@ class PublishedPlayerScope:
             if item["aggregation"] == "per_game"
         }
         trend_keys = ("pts", "reb", "ast", "stl", "blk", "min")
-        latest = game or (game_log[0] if game_log else None)
-        team_abbr = latest["team_abbr"] if latest else None
+        latest = game or (
+            game_log[0] if game_log else (all_games[0] if all_games else None)
+        )
+        team_abbr = (
+            latest["team_abbr"]
+            if latest
+            else (identity["team_abbrs"][-1] if identity.get("team_abbrs") else None)
+        )
         team = find_team_by_abbreviation(team_abbr) if team_abbr else None
         return {
             "player_id": self.player_id,

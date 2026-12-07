@@ -137,9 +137,18 @@ class BigQuerySimilarityMixin(BigQueryBaseMixin):
             if version is None:
                 return self.get_similarity_orbit(player_id, lens="overall", limit=3)
             if self._profile_matches is None or self._profile_matches[0] != version:
-                rows = self._read_season_similarity_rows(timeout_seconds=15)
-                matches = self._build_profile_matches(rows)
-                if self._profile_model_version() != version:
+                try:
+                    rows = self._read_season_similarity_rows(timeout_seconds=15)
+                    matches = self._build_profile_matches(rows)
+                    current_version = self._profile_model_version()
+                except NotFound:
+                    self._profile_model_check.discard("version")
+                    self._profile_matches = None
+                    return empty
+                except Exception:
+                    self._profile_model_check.discard("version")
+                    raise
+                if current_version != version:
                     self._profile_model_check.discard("version")
                     raise ValueError("Similarity model changed during preparation")
                 self._profile_matches = version, matches

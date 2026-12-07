@@ -177,6 +177,31 @@ def test_changed_model_is_retried_after_a_racing_refresh(monkeypatch):
     assert repo.get_profile_matches(1)["neighbors"]
 
 
+def test_profile_matches_clears_cached_version_when_table_disappears_mid_preparation(
+    monkeypatch,
+):
+    from google.api_core.exceptions import NotFound
+
+    rows = _published_rows()
+    repo = _repository(rows, monkeypatch)
+    calls = 0
+
+    def version():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "v1"
+        raise NotFound("similarity table removed")
+
+    monkeypatch.setattr(repo, "_profile_model_version", version)
+    monkeypatch.setattr(repo, "_read_season_similarity_rows", lambda **_: rows)
+
+    assert repo.get_profile_matches(1) == {"player_id": 1, "neighbors": []}
+    assert "version" not in repo._profile_model_check.entries
+    assert repo.get_profile_matches(1) == {"player_id": 1, "neighbors": []}
+    assert calls == 3
+
+
 def test_comp_orbit_lens_rescoring_and_weekly_churn(monkeypatch):
     repo = _repository(_published_rows(), monkeypatch)
 

@@ -852,6 +852,23 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             assert 'aria-label="NBA player bio"' in season_profile.text
             assert 'data-bio-field="country"' in season_profile.text
             assert "https://www.nba.com/player/101" not in season_profile.text
+            empty_filter = c.get(
+                "/players/101/content",
+                params={
+                    "season": "2026-27",
+                    "publication_id": pid,
+                    "first": "2026-10-22",
+                    "last": "2026-10-22",
+                },
+            )
+            assert empty_filter.status_code == 200
+            empty_profile = empty_filter.context["profile"]
+            assert empty_profile["game_log"] == []
+            assert empty_profile["team"] == season_profile.context["profile"]["team"]
+            assert (
+                empty_profile["team_logo"]
+                == season_profile.context["profile"]["team_logo"]
+            )
             game_scope = {
                 "season": "2026-27",
                 "publication_id": pid,
