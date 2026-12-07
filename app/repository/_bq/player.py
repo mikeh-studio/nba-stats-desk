@@ -61,18 +61,28 @@ class BigQueryPlayerMixin(BigQuerySimilarityMixin, BigQueryAskMixin):
             or get_source_policy(self.source_policy) is not None
         ):
             return
-        deadline = time.monotonic() + bio_ttl
-        rows = self._query(
-            f"""SELECT player_id, height, weight, school, country, birthdate, draft_year
-                FROM {self._dim_player_table()} WHERE player_id IN UNNEST(@player_ids)""",
-            [bigquery.ArrayQueryParameter("player_ids", "INT64", player_ids)],
-            timeout_seconds=15,
-        )
-        self._preloaded_player_bios = (
-            deadline,
-            {int(row["player_id"]): row for row in rows},
-        )
-        self.get_profile_matches(player_ids[0])
+        first_error: Exception | None = None
+        try:
+            deadline = time.monotonic() + bio_ttl
+            rows = self._query(
+                f"""SELECT player_id, height, weight, school, country, birthdate, draft_year
+                    FROM {self._dim_player_table()} WHERE player_id IN UNNEST(@player_ids)""",
+                [bigquery.ArrayQueryParameter("player_ids", "INT64", player_ids)],
+                timeout_seconds=15,
+            )
+            self._preloaded_player_bios = (
+                deadline,
+                {int(row["player_id"]): row for row in rows},
+            )
+        except Exception as exc:
+            first_error = exc
+        try:
+            self.get_profile_matches(player_ids[0])
+        except Exception as exc:
+            if first_error is None:
+                first_error = exc
+        if first_error is not None:
+            raise first_error
 
     def preloaded_player_bio(self, player_id: int) -> dict[str, Any] | None:
         deadline, bios = self._preloaded_player_bios
