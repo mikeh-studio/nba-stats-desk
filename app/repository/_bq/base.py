@@ -44,6 +44,7 @@ from app.repository._helpers import (
     build_season_coverage_payload,
 )
 from app.seasons import DEFAULT_SEASON
+from app.serving.control_cache import ControlCache
 
 if TYPE_CHECKING:
     from app.agent.publication_ask_source import PublicationAskSource
@@ -91,6 +92,27 @@ class BigQueryBaseMixin:
     ask_publication_serving_mode: str = field(
         default="off", repr=False, compare=False, init=False
     )
+    _similarity_cohort: ControlCache = field(
+        default_factory=lambda: ControlCache(60, limit=1),
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _preloaded_player_bios: tuple[float, dict[int, dict[str, Any]]] = field(
+        default_factory=lambda: (0.0, {}), init=False, repr=False, compare=False
+    )
+    _profile_model_check: ControlCache = field(
+        default_factory=lambda: ControlCache(60, limit=1),
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _profile_matches: tuple[tuple, dict] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _profile_matches_lock: Lock = field(
+        default_factory=Lock, init=False, repr=False, compare=False
+    )
     _recent_performance_rows_cache: tuple[float, list[dict[str, Any]]] | None = field(
         default=None,
         init=False,
@@ -109,7 +131,11 @@ class BigQueryBaseMixin:
     @timed("repository_retrieval")
     @serialized_warehouse_read
     def _query(
-        self, sql: str, params: list[bigquery.ScalarQueryParameter] | None = None
+        self,
+        sql: str,
+        params: list[bigquery.ScalarQueryParameter] | None = None,
+        *,
+        timeout_seconds: float | None = None,
     ) -> list[dict[str, Any]]:
         if get_source_policy(self.source_policy) is not None:
             denied("Ordinary repository SQL is disabled by the source policy")
@@ -130,6 +156,11 @@ class BigQueryBaseMixin:
             if policy:
                 job = self.client.query(sql, job_config=job_config, timeout=timeout)
                 result = job.result(timeout=bounded_timeout(120))
+            elif timeout_seconds is not None:
+                job = self.client.query(
+                    sql, job_config=job_config, timeout=timeout_seconds
+                )
+                result = job.result(timeout=timeout_seconds)
             else:
                 job = self.client.query(sql, job_config=job_config)
                 result = job.result()

@@ -126,6 +126,15 @@ class Resolver:
             use_query_cache=False,
         )
         try:
+            # The synchronous query API can return these small control reads in
+            # the initial response, avoiding a separate job polling round trip.
+            query_and_wait = getattr(self.client, "query_and_wait", None)
+            if query_and_wait is not None:
+                return list(
+                    query_and_wait(
+                        sql, job_config=config, location="US", wait_timeout=120
+                    )
+                )
             return list(
                 self.client.query(sql, job_config=config, location="US").result(
                     timeout=120

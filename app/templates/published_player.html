@@ -1,4 +1,27 @@
 {% extends "fragment.html" %}
+{% macro game_table(rows) %}
+  <div class="published-game-table" tabindex="0" role="region" aria-label="Game log statistics">
+    <table>
+      <thead><tr>
+        {% for label in ["Date", "Matchup", "Result", "MIN", "PTS", "REB", "AST", "FG", "3PT", "FT", "STL", "BLK", "TO"] %}
+        <th scope="col">{{ label }}</th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>{% for row in rows %}
+        <tr>
+          <th scope="row"><a href="{{ row.profile_url }}"><time datetime="{{ row.game_date }}">{{ row.game_date }}</time></a></th>
+          <td>{{ row.matchup }}</td><td>{{ row.wl }}</td>
+          <td>{{ "%.1f"|format(row.min) if row.min is number else "—" }}</td>
+          {% for key in ["pts", "reb", "ast"] %}<td>{{ row[key] if row[key] is number else "—" }}</td>{% endfor %}
+          {% for made, attempted in [("fgm","fga"), ("fg3m","fg3a"), ("ftm","fta")] %}
+          <td>{{ "%d–%d"|format(row[made], row[attempted]) if row[made] is number and row[attempted] is number else "—" }}</td>
+          {% endfor %}
+          {% for key in ["stl", "blk", "tov"] %}<td>{{ row[key] if row[key] is number else "—" }}</td>{% endfor %}
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+{% endmacro %}
 {% block content %}
   {% if profile %}
     <section class="hero profile-hero published-profile" aria-labelledby="published-player-name">
@@ -11,25 +34,28 @@
             <span class="player-avatar-fallback">{{ profile.initials }}</span>
           </div>
           <div>
-            <div class="eyebrow">{{ profile.team }} · {{ profile.scope.season }} {{ profile.scope.phase }}</div>
+            <div class="eyebrow">{{ profile.scope.season }} {{ profile.scope.phase }}</div>
             <h1 id="published-player-name">{{ profile.name }}</h1>
+            <div class="profile-affiliation">
+              {% if profile.team_logo %}<img src="{{ profile.team_logo }}" alt="" width="36" height="36" onerror="this.hidden=true" />{% endif %}
+              {% if profile.team %}<span>{{ profile.team }}</span>{% endif %}
+            </div>
           </div>
         </div>
         <div class="hero-actions">
           <a href="{{ profile.draft_url }}" class="button-link">Ask about {{ profile.name }}</a>
-          <button type="button" class="track-button secondary" data-track-button
-            data-player-id="{{ profile.player_id }}" data-player-name="{{ profile.name }}" aria-pressed="false">
-            Track player
-          </button>
         </div>
       </div>
+      {% with bio_player_id=profile.player_id, bio_season=profile.scope.season %}
+        {% include "player_bio.html" %}
+      {% endwith %}
       {% if profile.game %}
       <div>
         <h2>{{ profile.game.matchup }}</h2>
         <p class="meta"><time datetime="{{ profile.game.game_date }}">{{ profile.game_date_label }}</time></p>
       </div>
       <dl class="profile-stats" aria-label="Single-game player statistics">
-        {% for key, label in [("pts", "PTS"), ("reb", "REB"), ("oreb", "OREB"), ("dreb", "DREB"), ("min", "MIN")] %}
+        {% for key, label in [("pts", "PTS"), ("reb", "REB"), ("ast", "AST"), ("fg3m", "3PM"), ("min", "MIN")] %}
           <div class="profile-stat">
             <dt>{{ label }}</dt>
             <dd class="profile-stat-value">{{ profile.game[key] if profile.game[key] is not none else "—" }}</dd>
@@ -39,11 +65,11 @@
       <a href="{{ profile.release_profile_url }}">See all published games for {{ profile.name }}</a>
       {% else %}
       <div>
-        <h2>Published per-game averages</h2>
+        <h2>Season averages</h2>
         <p class="meta">{{ profile.observed_games }} {{ "appearance" if profile.observed_games == 1 else "appearances" }} · {{ profile.scope.first }} through {{ profile.scope.last }}</p>
       </div>
       <dl class="profile-stats" aria-label="Per-game averages in this publication">
-        {% for key, label in [("pts", "PTS"), ("reb", "REB"), ("ast", "AST"), ("stl", "STL"), ("blk", "BLK")] %}
+        {% for key, label in [("pts", "PPG"), ("reb", "RPG"), ("ast", "APG"), ("stl", "SPG"), ("min", "MPG")] %}
           {% set stat = profile.summary.get(key) %}
           <div class="profile-stat">
             <dt>{{ label }}</dt>
@@ -57,28 +83,51 @@
       {% endif %}
     </section>
     {% if not profile.game %}
-    <article class="card published-profile" aria-labelledby="published-recent-games">
-      <div class="card-header"><h2 id="published-recent-games">{% if profile.first %}Games in selected dates{% else %}Recent published games{% endif %}</h2></div>
-      {% if profile.first %}<p class="meta">{{ profile.first }} through {{ profile.last }}</p>{% endif %}
-      {% if profile.game_log_count|default(0) > profile.game_log|length %}<p class="meta">Latest {{ profile.game_log|length }} of {{ profile.game_log_count }} appearances</p>{% endif %}
+    <article class="card published-profile" aria-labelledby="player-game-log">
+      <div class="card-header"><h2 id="player-game-log">Game Log</h2></div>
+      <p class="meta">{{ profile.game_log_count }} {{ "appearance" if profile.game_log_count == 1 else "appearances" }}{% if profile.first %} · {{ profile.first }} through {{ profile.last }}{% endif %}</p>
       {% if profile.game_log %}
-      <div class="published-game-table">
-        <table>
-          <thead><tr><th scope="col">Date</th><th scope="col">Matchup</th><th scope="col">PTS</th><th scope="col">REB</th></tr></thead>
-          <tbody>
-          {% for row in profile.game_log %}
-          <tr>
-            <th scope="row"><a href="{{ row.profile_url }}"><time datetime="{{ row.game_date }}">{{ row.game_date }}</time></a></th>
-            <td>{{ row.matchup }}</td><td>{{ row.pts if row.pts is not none else "—" }}</td><td>{{ row.reb if row.reb is not none else "—" }}</td>
-          </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      </div>
+        {{ game_table(profile.game_log) }}
+        {% if profile.game_log_count > 5 %}
+        <div class="game-log-pager" data-game-log-pager hidden>
+          <label>Games per page
+            <select data-page-size>{% for size in [5, 10, 25] %}<option value="{{ size }}">{{ size }}</option>{% endfor %}</select>
+          </label>
+          <span class="meta" role="status" data-page-range></span>
+          <div class="game-log-page-buttons" role="group" aria-label="Game Log pages">
+            <button class="secondary" type="button" data-prev-page>Previous</button>
+            <button class="secondary" type="button" data-next-page>Next</button>
+          </div>
+        </div>
+        {% endif %}
       {% else %}
-      <p>No published appearances in these dates.</p>
+        <p>No published appearances in these dates.</p>
       {% endif %}
     </article>
+    {% if profile.trend_games %}
+    <article class="card published-profile" aria-labelledby="player-game-trend">
+      <div class="card-header"><h2 id="player-game-trend">Game-by-game trend</h2></div>
+      <p class="meta">Each point is one appearance.</p>
+      <div class="stat-toggle-group" data-player-trend-controls role="group" aria-label="Trend statistic">
+        {% for key, label in [("pts", "Points"), ("reb", "Rebounds"), ("ast", "Assists"), ("stl", "Steals"), ("blk", "Blocks"), ("min", "Minutes")] %}
+        <button type="button" class="tab-button{% if loop.first %} is-active{% endif %}" data-stat-key="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <div class="trend-chart" data-player-trend-chart data-season-trend>
+        <script type="application/json" data-trend-data>{{ profile.trend_games | tojson }}</script>
+        <script type="application/json" data-baseline-data>{{ profile.trend_baselines | tojson }}</script>
+      </div>
+    </article>
+    {% endif %}
+    {% if not profile.first %}
+    <article class="card published-profile" aria-labelledby="similar-player-title" data-profile-comps data-previous-season="{{ profile.previous_season or '' }}" data-season="{{ profile.scope.season }}" data-player-id="{{ profile.player_id }}">
+      <div class="card-header"><h2 id="similar-player-title">Similar Players</h2></div>
+      <p class="meta" data-comps-status role="status">Loading player comparisons…</p>
+      <ul class="profile-comp-list" data-comps-list hidden></ul>
+      <button type="button" class="secondary" data-comps-retry hidden>Retry matches</button>
+      <a href="/similarity-methodology">How player comparisons work</a>
+    </article>
+    {% endif %}
     {% endif %}
     <details class="card published-profile" aria-labelledby="published-player-evidence">
       <summary id="published-player-evidence">Published game evidence</summary>

@@ -4,8 +4,11 @@ import json
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError as BQAPIError
+from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 
+from app.agent.execution import CURRENT
+from app.agent.source_policy import get_source_policy
 from app.repository._bq.base import BigQueryBaseMixin
 from app.repository._constants import (
     SIMILARITY_FAMILY_LABELS,
@@ -44,8 +47,9 @@ ROLE_SHIFT_LIST_LIMIT = 8
 
 
 class BigQuerySimilarityMixin(BigQueryBaseMixin):
-    def _fetch_season_similarity_rows(self) -> list[dict[str, Any]] | None:
-        """Every comparable player row for the season (None on warehouse error)."""
+    def _read_season_similarity_rows(
+        self, *, timeout_seconds=None
+    ) -> list[dict[str, Any]]:
         # Run-level JSON repeats on every row; read it once elsewhere.
         sql = f"""
         SELECT
@@ -54,17 +58,101 @@ class BigQuerySimilarityMixin(BigQueryBaseMixin):
         WHERE season = @season
           AND sample_status IN ('ready', 'limited_sample')
         """
+
+        params = [
+            bigquery.ScalarQueryParameter("season", "STRING", self.settings.season)
+        ]
+        if timeout_seconds is not None:
+            return self._query(sql, params, timeout_seconds=timeout_seconds)
+        return self._query(sql, params)
+
+    def _fetch_season_similarity_rows(self, *, timeout_seconds=None):
+        def read():
+            return self._read_season_similarity_rows(timeout_seconds=timeout_seconds)
+
         try:
-            return self._query(
-                sql,
-                [
-                    bigquery.ScalarQueryParameter(
-                        "season", "STRING", self.settings.season
-                    )
-                ],
+            if (
+                CURRENT.get() is not None
+                or get_source_policy(self.source_policy) is not None
+            ):
+                return read()
+            return self._similarity_cohort.get(
+                (self._similarity_feature_table(), self.settings.season), read
             )
         except BQAPIError:
             return None
+
+    def _profile_model_version(self):
+        table = self.client.get_table(
+            self._similarity_feature_table().strip("`"), timeout=10
+        )
+        if table.table_type != "TABLE" or table.streaming_buffer is not None:
+            return None
+        if not table.etag or not table.modified:
+            raise ValueError("Similarity model version unavailable")
+        return self.settings.season, table.full_table_id, table.etag, table.modified
+
+    def _build_profile_matches(self, rows):
+        rows = [{**row, "player_id": int(row["player_id"])} for row in rows]
+        features = detect_feature_set(rows)
+        cards = {row["player_id"]: self._orbit_player(row) for row in rows}
+        vectors = {row["player_id"]: unit_vector(row, features) for row in rows}
+        matches = {}
+        for anchor in rows:
+            neighbors = []
+            for row, _ in rank_neighbors(
+                anchor, rows, features, limit=3, overall_vectors=vectors
+            ):
+                neighbors.append(
+                    {
+                        **cards[row["player_id"]],
+                        "shared_traits": _shared_similarity_traits(anchor, row),
+                        "contrasting_traits": _contrasting_similarity_traits(
+                            anchor, row
+                        ),
+                    }
+                )
+            matches[anchor["player_id"]] = dict(
+                player_id=anchor["player_id"],
+                neighbors=neighbors,
+                is_legacy_profile=features.is_legacy,
+            )
+        return matches
+
+    def get_profile_matches(self, player_id: int):
+        if (
+            CURRENT.get() is not None
+            or get_source_policy(self.source_policy) is not None
+        ):
+            return self.get_similarity_orbit(player_id, lens="overall", limit=3)
+        empty = {"player_id": player_id, "neighbors": []}
+        with self._profile_matches_lock:
+            try:
+                version = self._profile_model_check.get(
+                    "version", self._profile_model_version
+                )
+            except NotFound:
+                self._profile_matches = None
+                return empty
+            if version is None:
+                return self.get_similarity_orbit(player_id, lens="overall", limit=3)
+            if self._profile_matches is None or self._profile_matches[0] != version:
+                try:
+                    rows = self._read_season_similarity_rows(timeout_seconds=15)
+                    matches = self._build_profile_matches(rows)
+                    current_version = self._profile_model_version()
+                except NotFound:
+                    self._profile_model_check.discard("version")
+                    self._profile_matches = None
+                    return empty
+                except Exception:
+                    self._profile_model_check.discard("version")
+                    raise
+                if current_version != version:
+                    self._profile_model_check.discard("version")
+                    raise ValueError("Similarity model changed during preparation")
+                self._profile_matches = version, matches
+            return self._profile_matches[1].get(player_id, empty)
 
     def _fetch_similarity_anchor(self, player_id: int) -> dict[str, Any] | None:
         sql = f"""
