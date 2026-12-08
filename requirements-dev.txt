@@ -4,6 +4,9 @@
 ruff>=0.15,<1
 mypy>=1.11,<3
 
+# Run the Python suite across CPU cores in CI (`pytest -n auto`).
+pytest-xdist>=3.6,<4
+
 # Execute dbt SQL regressions against local fixtures.
 duckdb>=1.1,<2
 

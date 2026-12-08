@@ -337,7 +337,7 @@ It checks the Git index, not unstaged content; see the
 ruff check .
 ruff format --check .
 mypy
-python -m pytest -q
+python -m pytest -q -n auto  # parallel, as CI runs it; drop -n auto to debug serially
 python scripts/evaluate_semantics.py --output reports/semantic-layer/evaluation.json
 npm ci
 npm run test:tracking

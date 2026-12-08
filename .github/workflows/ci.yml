@@ -6,20 +6,28 @@ on:
     branches:
       - main
 
+# A newer push to the same pull request supersedes the older run. Runs on main
+# always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AIRFLOW_HOME: ${{ github.workspace }}/airflow_home
+  BQ_PROJECT: local-project
+  GCP_PROJECT_ID: local-project
+  BQ_DATASET: nba_data
+  BQ_DATASET_BRONZE: nba_bronze
+  BQ_DATASET_SILVER: nba_silver
+  BQ_DATASET_GOLD: nba_gold
+  BQ_METADATA_DATASET: nba_metadata
+  BQ_LOCATION: US
+  DBT_TARGET: dev
+
 jobs:
-  test:
+  # Boundaries, static analysis, semantic fixtures, dbt and Terraform.
+  checks:
     runs-on: ubuntu-latest
-    env:
-      AIRFLOW_HOME: ${{ github.workspace }}/airflow_home
-      BQ_PROJECT: local-project
-      GCP_PROJECT_ID: local-project
-      BQ_DATASET: nba_data
-      BQ_DATASET_BRONZE: nba_bronze
-      BQ_DATASET_SILVER: nba_silver
-      BQ_DATASET_GOLD: nba_gold
-      BQ_METADATA_DATASET: nba_metadata
-      BQ_LOCATION: US
-      DBT_TARGET: dev
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
       - name: Verify public repository boundary
         run: python scripts/check_public_boundary.py
@@ -49,13 +59,6 @@ jobs:
       - name: Type-check (mypy)
         run: mypy
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Run Python tests
-        run: pytest -q
-
       - name: Evaluate semantic contract fixtures
         run: python scripts/evaluate_semantics.py --output reports/semantic-layer/evaluation.json
 
@@ -66,25 +69,6 @@ jobs:
           name: semantic-contract-evaluation
           path: reports/semantic-layer/evaluation.json
           if-no-files-found: warn
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install browser test dependencies
-        run: npm ci
-
-      - name: Run JS tests
-        run: npm run test:tracking
-
-      - name: Evaluate Ask endpoints with frozen evidence
-        run: python scripts/evaluate_ask.py --output reports/ask-harness/ci
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Verify populated Ask browser flows
-        run: npm run test:ask-browser
 
       - name: Parse dbt project
         run: dbt parse --project-dir . --profiles-dir dbt/profiles --target dev
@@ -97,3 +81,86 @@ jobs:
           terraform -chdir=infra/terraform init -backend=false
           terraform -chdir=infra/terraform validate
           terraform -chdir=infra/terraform test
+
+  # The Python suite, spread across the runner's cores.
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      # Some Python tests execute browser modules with Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run Python tests
+        run: pytest -q -n auto
+
+  # JavaScript tests, frozen Ask evaluation and populated browser flows.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Install browser test dependencies
+        run: npm ci
+
+      - name: Run JS tests
+        run: npm run test:tracking
+
+      - name: Evaluate Ask endpoints with frozen evidence
+        run: python scripts/evaluate_ask.py --output reports/ask-harness/ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify populated Ask browser flows
+        run: npm run test:ask-browser
+
+  # The single check to watch: it passes only when every job above passed.
+  test:
+    if: always()
+    needs: [checks, python-tests, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || exit 1
+          done

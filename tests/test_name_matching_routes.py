@@ -262,11 +262,11 @@ def test_research_planner_receives_correction_and_preserves_query(
 
 
 def test_study_names_resolve_before_model_and_keep_role_order(tmp_path):
-    from tests.test_teammate_ask import setup, study
+    from tests.test_teammate_ask import make_agent, study
 
     data = study()
     data["scope"].update(focal_player_name="Avery Finch", teammate_name="Blake Reed")
-    agent, model = setup(tmp_path, data=data)
+    agent, model = make_agent(tmp_path, data=data)
     payload = agent.answer(
         "Using the teammate study, compare Avrey Finch assists when Blake Reed was out"
     )

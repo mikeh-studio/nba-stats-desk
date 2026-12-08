@@ -80,7 +80,7 @@ def test_shadow_preserves_result_and_records_mismatch(bundle):
     from app.agent.semantic_serving import source_players
 
     e, p = bundle
-    shadow = ServingShadow(p, lambda: NOW)
+    shadow = ServingShadow(p, lambda: NOW, budget_seconds=5)
     plan = dict(
         status="query",
         queries=[
@@ -154,7 +154,7 @@ def test_shadow_through_real_ask_handler(bundle, suffix):
     from tests.test_semantic_migration import Model, settings
 
     evidence, pub = bundle
-    shadow = ServingShadow(pub, lambda: NOW)
+    shadow = ServingShadow(pub, lambda: NOW, budget_seconds=5)
 
     class Warehouse:
         serving_shadow = shadow
