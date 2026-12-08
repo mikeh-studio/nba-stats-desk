@@ -4,7 +4,7 @@
 .changed-context { margin: 18px 0; }
 .changed-view-controls, .mover-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .changed-list { display: grid; gap: 18px; margin: 20px 0; }
-.mover-card { border: 1px solid var(--line); border-radius: 0; padding: 20px; background: rgba(255,255,255,.025); }
+.mover-card { border: 1px solid var(--line); border-radius: 0; padding: 20px; background: rgb(var(--white-rgb) / .025); }
 .mover-heading h2 { margin: 0; font-size: 1.15rem; }
 .mover-heading .mover-rank { color: var(--accent); margin-right: 10px; font-family: var(--font-mono); }
 .mover-score { text-align: right; font-family: var(--font-mono); font-size: 1.35rem; }

@@ -107,10 +107,10 @@
   place-items: center;
   width: 1rem;
   height: 1rem;
-  border: 1px solid rgba(231, 224, 212, 0.42);
+  border: 1px solid rgb(var(--cream-300-rgb) / 0.42);
   border-radius: 0;
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgb(var(--white-rgb) / 0.04);
   font-family: var(--font-mono);
   font-size: 0.62rem;
   line-height: 1;
@@ -129,7 +129,7 @@
   left: 50%;
   width: min(22rem, 72vw);
   padding: 0.65rem 0.75rem;
-  border: 1px solid rgba(231, 224, 212, 0.18);
+  border: 1px solid rgb(var(--cream-300-rgb) / 0.18);
   border-radius: 0;
   color: var(--ink);
   background: rgba(17, 20, 24, 0.98);
@@ -164,18 +164,18 @@
   text-transform: uppercase;
 }
 .performance-status.above {
-  border-color: rgba(93, 211, 158, 0.4);
+  border-color: rgb(var(--green-400-rgb) / 0.4);
   color: var(--success);
-  background: rgba(93, 211, 158, 0.1);
+  background: rgb(var(--green-400-rgb) / 0.1);
 }
 .performance-status.below {
-  border-color: rgba(255, 107, 107, 0.4);
+  border-color: rgb(var(--red-400-rgb) / 0.4);
   color: var(--danger);
-  background: rgba(255, 107, 107, 0.1);
+  background: rgb(var(--red-400-rgb) / 0.1);
 }
 .performance-status.near {
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgb(var(--white-rgb) / 0.03);
 }
 .performance-delta {
   display: block;
@@ -223,7 +223,7 @@
   border: 1px solid var(--line);
   border-radius: 0;
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgb(var(--white-rgb) / 0.04);
   font-size: 1.2rem;
   line-height: 1;
   cursor: pointer;

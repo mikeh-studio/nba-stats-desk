@@ -3154,15 +3154,24 @@ def test_main_pages_omit_season_selector() -> None:
 def test_pages_keep_meta_and_stylesheets_in_head_and_fragment_clean() -> None:
     client = build_client()
     page_stylesheets = {
-        "/ask": ("/static/base.css", "/static/ask.css"),
-        "/comps": ("/static/base.css", "/static/similarity_map.css"),
+        "/ask": ("/static/tokens.css", "/static/base.css", "/static/ask.css"),
+        "/comps": (
+            "/static/tokens.css",
+            "/static/base.css",
+            "/static/similarity_map.css",
+        ),
         "/compare?player_a_id=7&player_b_id=8": (
+            "/static/tokens.css",
             "/static/base.css",
             "/static/compare.css",
             "/static/research.css",
         ),
-        "/players": ("/static/base.css", "/static/players.css"),
-        "/players/7": ("/static/base.css", "/static/research.css"),
+        "/players": ("/static/tokens.css", "/static/base.css", "/static/players.css"),
+        "/players/7": (
+            "/static/tokens.css",
+            "/static/base.css",
+            "/static/research.css",
+        ),
     }
     for route, stylesheets in page_stylesheets.items():
         response = client.get(route)
