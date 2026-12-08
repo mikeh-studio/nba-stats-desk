@@ -35,7 +35,7 @@
 }
 .viz-search-result:hover,
 .viz-search-result:focus-visible {
-  background: rgba(240, 78, 35, 0.15);
+  background: rgb(var(--orange-500-rgb) / 0.15);
 }
 .viz-search-result .meta {
   display: block;

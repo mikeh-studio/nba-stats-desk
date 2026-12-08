@@ -1,0 +1,115 @@
+/*
+ * Design tokens for the public app. Loaded before every other stylesheet.
+ *
+ * Two tiers:
+ *   1. Primitives name a raw value (`--gray-900`, `--orange-500`). They are never
+ *      redefined in a narrower scope, so a primitive always means one value.
+ *   2. Semantic tokens name a role (`--surface`, `--accent`) and point at a
+ *      primitive. Pages may re-point a semantic token in a scope (Ask does this
+ *      for `--accent`), so a raw literal must be replaced with a primitive,
+ *      not with a semantic token, unless the role is what is meant.
+ *
+ * `-rgb` companions hold space-separated channels for translucent colors:
+ * `rgb(var(--orange-500-rgb) / 0.5)` computes to `rgba(240, 78, 35, 0.5)`.
+ *
+ * The type and spacing scales are defined here first and adopted page by page;
+ * values that are not yet on a scale remain literal until they are snapped.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Primitives: neutrals */
+  --gray-950: #0f1113;
+  --gray-950-rgb: 15 17 19;
+  --gray-900: #171a1e;
+  --gray-900-rgb: 23 26 30;
+  --gray-850: #1e2329;
+  --gray-850-rgb: 30 35 41;
+  --gray-800: #252c33;
+  --gray-750: #2b3138;
+  --gray-600: #626975;
+  --gray-500: #90969f;
+  --gray-400: #a7afb7;
+  --gray-350: #b3b9c2;
+  --gray-200: #d6dade;
+  --cream-100: #f4f4f1;
+  --cream-200: #f3f1ec;
+  --cream-300: #e7e0d4;
+  --cream-300-rgb: 231 224 212;
+  --white: #fff;
+  --white-rgb: 255 255 255;
+  --black-rgb: 0 0 0;
+
+  /* Primitives: hues */
+  --orange-500: #f04e23;
+  --orange-500-rgb: 240 78 35;
+  --orange-400: #ff6a3d;
+  --orange-soft-500: #e5762b;
+  --red-orange-500: #ff452d;
+  --red-orange-400: #ff6253;
+  --red-400: #ff6b6b;
+  --red-400-rgb: 255 107 107;
+  --green-400: #5dd39e;
+  --green-400-rgb: 93 211 158;
+  --gold-400: #f0c823;
+  --gold-400-rgb: 240 200 35;
+  --blue-400: #69b5fa;
+
+  /* Semantic: surfaces, text and lines */
+  --bg: var(--gray-950);
+  --surface: var(--gray-900);
+  --surface-2: var(--gray-850);
+  --surface-3: var(--gray-800);
+  --line: var(--gray-750);
+  --ink: var(--cream-200);
+  --muted: var(--gray-400);
+  --highlight: var(--cream-300);
+
+  /* Semantic: brand and status */
+  --accent: var(--orange-500);
+  --accent-hot: var(--orange-400);
+  --gold: var(--gold-400);
+  --success: var(--green-400);
+  --danger: var(--red-400);
+
+  /* Semantic: data encodings */
+  --data-positive: var(--success);
+  --data-negative: var(--danger);
+
+  /* Typography */
+  --font-body: "Barlow", ui-sans-serif, Arial, sans-serif;
+  --font-heading: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --font-sans: "Barlow", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  --font-size-2xs: 0.7rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8rem;
+  --font-size-md: 0.85rem;
+  --font-size-base: 0.95rem;
+  --font-size-lg: 1.15rem;
+  --font-size-xl: 1.5rem;
+  --font-size-2xl: 2rem;
+
+  /* Spacing (4px steps at the default root size) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+
+  /* Elevation */
+  --shadow-sm: 0 4px 16px rgb(var(--black-rgb) / 0.2);
+  --shadow-md: 0 6px 24px rgb(var(--black-rgb) / 0.35);
+  --shadow-lg: 0 8px 24px rgb(var(--black-rgb) / 0.45);
+}
