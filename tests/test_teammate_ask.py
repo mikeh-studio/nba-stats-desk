@@ -63,7 +63,7 @@ class Client:
         return SimpleNamespace(output_text=json.dumps(result), usage=None)
 
 
-def setup(tmp_path, data=None, response=None):
+def make_agent(tmp_path, data=None, response=None):
     data = data or study()
     path = tmp_path / "study.json"
     path.write_text(json.dumps(data))
@@ -84,7 +84,7 @@ def setup(tmp_path, data=None, response=None):
 
 
 def test_actual_service_returns_governed_table_and_scope_notice(tmp_path):
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     result = agent.answer("Using the teammate study, is the difference significant?")
     assert result["study_status"] == "answered"
     assert result["tables"][0]["rows"][2][1] == "+0.88"
@@ -101,7 +101,7 @@ def test_actual_service_returns_governed_table_and_scope_notice(tmp_path):
     ],
 )
 def test_literal_scope_mismatch_does_not_call_model(tmp_path, question):
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     result = agent.answer(question)
     assert result["study_status"] == "unavailable"
     assert not result["tables"]
@@ -118,7 +118,7 @@ def test_literal_scope_mismatch_does_not_call_model(tmp_path, question):
     ],
 )
 def test_model_cannot_apply_mismatched_evidence(tmp_path, response):
-    agent, _ = setup(tmp_path, response=response)
+    agent, _ = make_agent(tmp_path, response=response)
     result = agent.answer("Review teammate study")
     assert result["study_status"] == "unavailable"
     assert "+0.88" not in result["answer"]
@@ -132,7 +132,7 @@ def test_no_artifact_returns_unavailable(tmp_path):
 def test_invalid_claim_level_fails_closed(tmp_path):
     data = study()
     data["claim_level"] = "causal"
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     with pytest.raises(AgentExecutionError):
         agent.answer("Review teammate study")
     assert client.calls == 0
@@ -149,7 +149,7 @@ def test_handling_absence_cues_with_missing_study(tmp_path):
 
 
 def test_named_pair_natural_question_routes_to_study(tmp_path):
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     result = agent.answer(
         "How did Focal Player's assists change when Other Player was out?"
     )
@@ -160,7 +160,7 @@ def test_named_pair_natural_question_routes_to_study(tmp_path):
 def test_significance_followup_retains_study_route(tmp_path):
     from app.agent.conversation import InMemoryConversationStore
 
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     agent.conversation_store = InMemoryConversationStore()
     agent.answer("Review teammate study", conversation_id="study-followup")
     assert (
@@ -185,7 +185,7 @@ def test_public_ask_http_and_stream_handlers(tmp_path, stream, narration):
     from app import main as api
     from fastapi.testclient import TestClient
 
-    agent, model_client = setup(tmp_path, response={"answer": narration})
+    agent, model_client = make_agent(tmp_path, response={"answer": narration})
     if narration is None:
         from app.agent.teammate_ask import SCHEMA
         from jsonschema import validate
@@ -246,7 +246,7 @@ def test_registered_pair_legacy_study_remains_reachable(tmp_path):
         teammate_id=1629027,
         teammate_name="Trae Young",
     )
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     result = agent.answer(
         "Using the teammate study, how did Jalen Johnson's assists differ when Trae Young was out from 2025-10-22 to 2025-12-31?"
     )
@@ -258,7 +258,7 @@ def test_registered_pair_legacy_study_remains_reachable(tmp_path):
 def test_configured_research_catalog_keeps_route_precedence(tmp_path, monkeypatch):
     data = study()
     data["scope"].update(focal_player_name="Jalen Johnson", teammate_name="Trae Young")
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     agent.settings = replace(
         agent.settings, research_studies_path="configured-catalog.json"
     )
@@ -287,7 +287,7 @@ def test_partial_catalog_preserves_other_legacy_pairs(
         teammate_id=1629027,
         teammate_name="Trae Young",
     )
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     agent.settings = replace(agent.settings, research_studies_path="catalog.json")
     entries = [pending(p) for p in PAIRS]
     entries[0]["scope"] = {"season": "2025-26"}
@@ -316,7 +316,7 @@ def test_adjusted_direction_and_claim_binding(tmp_path, difference, direction):
 
     data = study()
     data["statistics"]["adjusted"]["difference"] = difference
-    agent, _ = setup(tmp_path, data=data)
+    agent, _ = make_agent(tmp_path, data=data)
     result = agent.answer("Review teammate study")
     assert result["answer"].startswith(
         f"Focal Player's adjusted assists were {direction} in the group where Other Player was reported Out with no appearance versus participated ({difference:+.2f} assists per game, Out minus participated)."
@@ -384,7 +384,7 @@ def test_invalid_imported_study_fails_before_model(tmp_path, path, invalid):
     for part in parts[:-1]:
         target = target[part]
     target[parts[-1]] = invalid
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     with pytest.raises(AgentExecutionError):
         agent.answer("Review teammate study")
     assert client.calls == 0
@@ -393,7 +393,7 @@ def test_invalid_imported_study_fails_before_model(tmp_path, path, invalid):
 def test_missing_imported_value_never_defaults_to_zero(tmp_path):
     data = study()
     del data["statistics"]["adjusted"]["difference"]
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     with pytest.raises(AgentExecutionError):
         agent.answer("Review teammate study")
     assert client.calls == 0
@@ -403,7 +403,7 @@ def test_missing_imported_value_never_defaults_to_zero(tmp_path):
     "response", [{"scope_matches": "true"}, {"focal_player_id": True}]
 )
 def test_out_of_schema_scope_is_rejected(tmp_path, response):
-    agent, _ = setup(tmp_path, response=response)
+    agent, _ = make_agent(tmp_path, response=response)
     assert agent.answer("Review teammate study")["study_status"] == "unavailable"
 
 
@@ -424,7 +424,7 @@ def test_actual_published_case_endpoint_and_mutations(tmp_path, stream):
         if c["id"] == "research_published_study"
     )
     turn = case["turns"][0]
-    agent, model = setup(tmp_path, data=data, response=turn["study_response"])
+    agent, model = make_agent(tmp_path, data=data, response=turn["study_response"])
     settings = replace(
         agent.settings,
         season="2024-25",
@@ -511,7 +511,7 @@ def test_actual_published_case_endpoint_and_mutations(tmp_path, stream):
 def test_zero_display_does_not_claim_absence_of_association(tmp_path, value):
     data = study()
     data["statistics"]["adjusted"]["difference"] = value
-    agent, _ = setup(tmp_path, data=data)
+    agent, _ = make_agent(tmp_path, data=data)
     result = agent.answer("Review teammate study")
     assert result["answer"].startswith(
         "Focal Player's adjusted point estimate rounds to 0.00 assists per game for Other Player reported Out with no appearance minus participated. This is not evidence of no association."
@@ -525,7 +525,7 @@ def test_zero_display_does_not_claim_absence_of_association(tmp_path, value):
     "word", ["playoff", "playoffs", "postseason", "post-season", "post season"]
 )
 def test_literal_phase_guard_never_calls_model(tmp_path, word):
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     result = agent.answer(f"Review teammate study in the {word}")
     assert result["study_status"] == "unavailable"
     assert not result["tables"] and client.calls == 0
@@ -539,7 +539,7 @@ def test_malformed_dates_are_value_errors_and_no_natural_route_fallback(
 
     data = study()
     data["scope"]["start"] = date_value
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     with pytest.raises(ValueError):
         load_study(agent.settings.agent_teammate_study_path)
     for catalog in (None, "configured-catalog.json"):
@@ -567,7 +567,7 @@ def test_bad_json_shapes_normalize_to_value_error_and_never_call_model(tmp_path,
 
     from app.agent.teammate_ask import load_study
 
-    agent, client = setup(tmp_path)
+    agent, client = make_agent(tmp_path)
     Path(agent.settings.agent_teammate_study_path).write_text(raw)
     with pytest.raises(ValueError):
         load_study(agent.settings.agent_teammate_study_path)
@@ -580,7 +580,7 @@ def test_bad_json_shapes_normalize_to_value_error_and_never_call_model(tmp_path,
 def test_nonfinite_unused_fields_rejected_before_provider(tmp_path, value):
     data = study()
     data["unused"] = value
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     with pytest.raises(AgentExecutionError):
         agent.answer("Review teammate study")
     assert client.calls == 0
@@ -592,7 +592,7 @@ def test_conforming_scope_only_response_and_no_private_scope_leak(tmp_path):
 
     data = study()
     data["scope"]["private_note"] = "fixture private context must not leak"
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     del client.result["answer"]
     validate(client.result, SCHEMA)
     result = agent.answer("Review teammate study")
@@ -611,7 +611,7 @@ def test_declared_contrast_and_v1_default_are_distinguishable(tmp_path):
     data["statistics"]["difference_direction"] = (
         "Reported Out minus participated; positive means higher focal-player assists in the Out group"
     )
-    agent, _ = setup(tmp_path, data=data)
+    agent, _ = make_agent(tmp_path, data=data)
     result = agent.answer("Review teammate study")
     assert all(
         c["contrast_basis"] == "declared" for c in result["study_claims"]["claims"]
@@ -622,7 +622,7 @@ def test_declared_contrast_and_v1_default_are_distinguishable(tmp_path):
 def test_tiny_nominal_p_never_displays_as_zero(tmp_path, value):
     data = study()
     data["statistics"]["adjusted"]["nominal_p"] = value
-    agent, _ = setup(tmp_path, data=data)
+    agent, _ = make_agent(tmp_path, data=data)
     result = agent.answer("Review teammate study")
     assert result["tables"][0]["rows"][4][1] == "<0.001"
     assert result["study_claims"]["claims"][8]["value"] == value
