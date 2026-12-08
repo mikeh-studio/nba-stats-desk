@@ -26,7 +26,7 @@ same process.
 players are reached through the header search. The Performance and Trending
 pages are retired: `/performance`, `/what-changed` and `/visualize` redirect to
 `/ask` (keeping the query string), where a "This week" strip summarizes the same
-data. The verified-publication mode keeps its Performance view and tab.
+data. The verified-publication mode also supports direct links to its Performance view.
 `/similarity-map` redirects to `/comps`.
 
 ### JSON Routes
@@ -41,7 +41,7 @@ data. The verified-publication mode keeps its Performance view and tab.
 - `/api/performance/initial`
 - `/api/performance/players`
 - `/api/performance/players/{player_id}`
-- `/api/ask/highlights` (Ask "This week" strip; cached 5 minutes)
+- `/api/ask/highlights` (Ask "This week" strip, with a five-minute HTTP cache for warehouse reads and no HTTP caching for publication reads)
 - `/api/similarity-map`
 - `/api/similarity-map/neighbors/{player_id}`
 - `/api/similarity-map/orbit/{player_id}`
@@ -225,7 +225,39 @@ with retry for connection failures. Profile warehouse reads run concurrently in
 a shared pool capped at eight workers; identity and dependent similarity reads
 retain their ordering. The existing player cache is shared by fragments and the
 JSON API. Detailed research initializes only when its disclosure is opened.
-Player profiles retain their detailed research panel; causal questions are
+On the published player page, the team name and logo follow the most recent
+appearance in the displayed game log. Season averages use the whole publication.
+The production launcher validates the active season before accepting traffic.
+It also warms biographies for that roster and the season comparison data when
+warehouse reads are allowed. A failed startup check leaves other routes available
+and the player route retries validation on demand. Each visit still checks release
+eligibility, snapshot identity, source authority, and freshness under their existing leases.
+The active pointer and release eligibility share a single registry lookup. Hovering
+over a player search result or a similar player, or focusing it with the keyboard,
+starts the server-side checks early. Navigation reuses current checks and verifies
+the profile before displaying it.
+For 90 seconds after a successful player or player-search request, the service
+refreshes the serving-mode and source-permission documents as their caches expire.
+This background work performs no warehouse queries. A visit after a longer idle
+period refreshes those checks on demand.
+For a slow visit, inspect the profile's `/content` request in the browser Network
+panel. Its `Server-Timing` header reports source-policy time and, when refreshed,
+the registry lookup, the total snapshot check, and each snapshot's metadata read.
+The individual snapshot reads run concurrently.
+The game-by-game trend plots points, rebounds, assists, steals, blocks, or minutes for each appearance. The legend above the plot gives the player’s published season average for the selected statistic. The dashed line uses that average even when the Game Log is filtered to a date range. The chart uses the full selected log across all pages.
+
+The Game Log opens with five appearances. Previous and Next page through the selected scope in groups of 5, 10, or 25.
+Height, weight, school, country, current age, and draft year come from the
+NBA player-reference dimension, loaded separately from game evidence. The
+full-season page reads up to three matches from the overall Comp Orbit model.
+The app prepares the three matches for each player when it first observes a new
+season model table version, using the same ranking as the interactive overall lens.
+Cards show headshots, shared traits and contrasting traits. Older equal-weight
+profiles are labeled as statistical comparisons. If the selected season has no matches, the page checks
+the previous season and labels the result with its model season. Game and
+date-pinned views omit these season-wide comparisons.
+
+Warehouse player profiles retain their detailed research panel; causal questions are
 answered in **Ask**. Compare remains accessible by direct links without a
 separate navigation tab. Internal research API and configuration names remain
 unchanged. The shared navigation omits a season selector. Historical page URLs
@@ -760,7 +792,7 @@ existing controls and values; the browser never reconstructs distributions.
 
 The Trending page is retired; `/api/what-changed` still serves its data, and
 the Ask homepage highlight reads the top three surging players (last four team
-games) from it. The former **Trending** page (`/what-changed`) supported basketball analysis and fantasy research through
+games). For the active season, a configured production reader supplies the verified release and checks authority on every request. Other seasons use their warehouse tables. The former **Trending** page (`/what-changed`) supported basketball analysis and fantasy research through
 league-wide Top Performers and Surging lists. It describes observed box scores;
 it does not predict future performance or implement league-specific scoring.
 

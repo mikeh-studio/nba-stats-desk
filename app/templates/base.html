@@ -17,7 +17,7 @@
       }
     </script>
   </head>
-  <body data-tracking-cap="{{ tracking_cap|default(8) }}">
+  <body data-tracking-cap="{{ tracking_cap|default(8) }}"{% if request.app.state.production_publication_enabled|default(false) %} data-player-prefetch{% endif %}>
     <main>
       <div class="site-shell">
         <nav class="nav" aria-label="Primary">
@@ -43,7 +43,6 @@
             {% set nav_path = request.url.path if request else '' %}
             <div class="nav-tabs">
               <a href="/ask"{% if nav_path.startswith('/ask') %} class="is-active" aria-current="page"{% endif %}>ASK</a>
-              {% if request.app.state.production_publication_enabled|default(false) %}<a href="/performance"{% if nav_path.startswith('/performance') %} class="is-active" aria-current="page"{% endif %}>PERFORMANCE</a>{% endif %}
               <a href="/comps" title="Player Comps"{% if nav_path.startswith('/comps') or nav_path.startswith('/similarity-') %} class="is-active" aria-current="page"{% endif %}>COMPS</a>
               {% if request.app.state.jobs_monitor_enabled|default(false) %}<a href="/jobs-monitor/">JOBS</a>{% endif %}
             </div>

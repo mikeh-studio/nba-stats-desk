@@ -161,7 +161,7 @@ def test_cold_publication_burst_preserves_legacy_worker_capacity(
         mode = block(mode)
     elif stage == "pointer":
         monkeypatch.setattr(
-            production.app, "active_id", block(production.app.active_id)
+            production.app, "_active_release", block(production.app._active_release)
         )
     elif stage == "assets":
         monkeypatch.setattr(
@@ -591,17 +591,15 @@ def production(tmp_path, policy_valid_until):
         reads = 0
 
         def query(self, sql, job_config, **_):
-            if ".pointer`" in sql:
-                rows = [dict(active_id=pid)]
-            else:
-                rows = [
-                    dict(
-                        eligible=True,
-                        revoked=False,
-                        manifest=json.dumps(envelope),
-                        manifest_digest=digest(envelope),
-                    )
-                ]
+            rows = [
+                dict(
+                    active_id=pid,
+                    eligible=True,
+                    revoked=False,
+                    manifest=json.dumps(envelope),
+                    manifest_digest=digest(envelope),
+                )
+            ]
             return SimpleNamespace(result=lambda **_: rows)
 
         def get_table(self, relation, **_):
@@ -800,12 +798,77 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             assert pid == production.envelope["manifest"]["publication_id"]
             finder = c.get("/players")
             assert "data-publication-search" in finder.text
-            assert "PERFORMANCE" in finder.text
+            assert 'href="/performance"' not in finder.text
             found = c.get("/api/players/search", params={"q": "Test Player A"})
             assert found.status_code == 200
             assert found.headers["X-Publication-ID"] == pid
             profile_url = found.json()["items"][0]["profile_url"]
             assert profile_url == f"/players/101?season=2026-27&publication_id={pid}"
+            season_profile = c.get(
+                "/players/101/content",
+                params={"season": "2026-27", "publication_id": pid},
+            )
+            assert season_profile.status_code == 200
+            hint = c.get(
+                "/players/101/content",
+                params={"season": "2026-27", "publication_id": pid},
+                headers={"X-Player-Prefetch": "1"},
+            )
+            assert hint.status_code == 204 and hint.content == b""
+            assert hint.headers["Cache-Control"] == "no-store"
+            assert 'id="player-game-log">Game Log<' in season_profile.text
+            assert (
+                season_profile.text.index('id="player-game-log"')
+                < season_profile.text.index('id="player-game-trend"')
+                < season_profile.text.index('id="similar-player-title"')
+            )
+            filtered = c.get(
+                "/players/101/content",
+                params={
+                    "season": "2026-27",
+                    "publication_id": pid,
+                    "first": "2026-10-21",
+                    "last": "2026-10-21",
+                },
+            )
+            assert filtered.status_code == 200
+            trend = filtered.context["profile"]
+            assert [(g["game_date"], g["pts"]) for g in trend["trend_games"]] == [
+                ("2026-10-21", 0)
+            ]
+            assert trend["trend_baselines"]["pts"]["value"] == 5
+            for key in ("stl", "blk"):
+                assert f'data-stat-key="{key}"' in filtered.text
+                assert trend["trend_games"][0][key] == trend["game_log"][0][key]
+                assert (
+                    trend["trend_baselines"][key]["value"]
+                    == trend["summary"][key]["value"]
+                )
+            assert (
+                'data-profile-comps data-previous-season="2025-26"'
+                in season_profile.text
+            )
+            assert "https://cdn.nba.com/logos/nba/" in season_profile.text
+            assert 'aria-label="NBA player bio"' in season_profile.text
+            assert 'data-bio-field="country"' in season_profile.text
+            assert "https://www.nba.com/player/101" not in season_profile.text
+            empty_filter = c.get(
+                "/players/101/content",
+                params={
+                    "season": "2026-27",
+                    "publication_id": pid,
+                    "first": "2026-10-22",
+                    "last": "2026-10-22",
+                },
+            )
+            assert empty_filter.status_code == 200
+            empty_profile = empty_filter.context["profile"]
+            assert empty_profile["game_log"] == []
+            assert empty_profile["team"] == season_profile.context["profile"]["team"]
+            assert (
+                empty_profile["team_logo"]
+                == season_profile.context["profile"]["team_logo"]
+            )
             game_scope = {
                 "season": "2026-27",
                 "publication_id": pid,
@@ -813,7 +876,7 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             }
             shell = c.get("/players/101", params=game_scope, follow_redirects=False)
             assert shell.status_code == 200
-            assert "PERFORMANCE" in shell.text
+            assert 'href="/performance"' not in shell.text
             assert "data-publication-player" not in shell.text
             assert (
                 f'data-content-url="/players/101/content?season=2026-27&amp;publication_id={pid}&amp;game_id=0022600001"'
@@ -822,6 +885,8 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
             fragment = c.get("/players/101/content", params=game_scope)
             assert fragment.status_code == 200
             assert fragment.headers["X-Publication-ID"] == pid
+            assert "data-profile-comps" not in fragment.text
+            assert "data-season-trend" not in fragment.text
             assert "Test Player A" in fragment.text and "2026-10-20" in fragment.text
             assert "How+did+Test+Player+A+play+against+" in fragment.text
             assert "+on+2026-10-20+%28Regular+Season%29%3F" in fragment.text
@@ -1282,6 +1347,69 @@ def test_missing_authority_is_lazy_and_does_not_read_warehouse(production):
     assert p.client.reads == 0
 
 
+@pytest.mark.parametrize("kind", ["duplicate", "missing", "revoked", "wrong_id"])
+def test_joined_registry_refuses_ambiguous_or_ineligible_rows(
+    production, monkeypatch, kind
+):
+    reader = production.app
+    manifest_id = production.envelope["manifest"]["publication_id"]
+    row = dict(
+        active_id=manifest_id,
+        eligible=True,
+        revoked=False,
+        manifest=json.dumps(production.envelope),
+        manifest_digest=digest(production.envelope),
+    )
+    rows = [row]
+    if kind == "duplicate":
+        rows.append(row)
+    elif kind == "missing":
+        row["eligible"] = None
+    elif kind == "revoked":
+        row["revoked"] = True
+    else:
+        row["active_id"] = "pub_ffffffffffffffff"
+    monkeypatch.setattr(reader, "query", lambda sql: rows)
+    with pytest.raises(ValueError):
+        reader.release(None)
+    assert production.client.reads == 0
+
+
+def test_player_release_is_validated_before_first_visit(production):
+    from scripts.serve_production_candidate import attach_publication
+
+    app = FastAPI()
+    warmed = []
+    attach_publication(
+        app,
+        production.app,
+        lambda: "production",
+        prewarm=True,
+        warm_player_extras=warmed.append,
+    )
+    with TestClient(app) as client:
+        assert 101 in warmed[0]
+        reads_before_first_visit = production.client.reads
+        assert reads_before_first_visit == len(production.tables)
+        assert client.get("/publication-core/api/players/101").status_code == 200
+        assert production.client.reads == reads_before_first_visit
+        production.registry_path.unlink()
+        assert client.get("/publication-core/api/players/101").status_code == 503
+
+
+def test_browsing_refresh_checks_only_current_mode_and_source_permissions(production):
+    from scripts.serve_production_candidate import _refresh_player_controls
+
+    scope = production.envelope["manifest"]["scope"]
+    _refresh_player_controls(lambda: "production", production.authority, scope)
+    production.registry["policy_revoked"] = True
+    production.registry_path.write_text(json.dumps(production.registry))
+    with pytest.raises(ValueError):
+        _refresh_player_controls(lambda: "production", production.authority, scope)
+    _refresh_player_controls(lambda: "legacy", production.authority, scope)
+    assert production.client.reads == 0
+
+
 def test_expired_authority_does_not_prevent_launcher_or_legacy_startup(
     production, monkeypatch, tmp_path
 ):
@@ -1370,13 +1498,13 @@ def test_cloud_serving_caches_bound_remote_work_and_never_extend_authority(produ
     with TestClient(reader) as client:
         assert client.get("/api/players/101").status_code == 200
         cold = dict(calls)
-        assert cold == dict(queries=2, tables=len(p.tables), downloads=2)
+        assert cold == dict(queries=1, tables=len(p.tables), downloads=2)
         for _ in range(3):
             assert client.get("/api/players/101").status_code == 200
         assert calls == cold
         ticks[0] = 6
         assert client.get("/api/players/101").status_code == 200
-        assert calls == dict(queries=4, tables=2 * len(p.tables), downloads=2)
+        assert calls == dict(queries=2, tables=2 * len(p.tables), downloads=2)
         # An authority clock deadline is enforced even inside the cache lease.
         p.clock[0] = p.registry["valid_until"]
         assert client.get("/api/players/101").status_code == 503
@@ -1418,7 +1546,11 @@ def test_pointer_cache_is_bounded_and_pinned_flows_do_not_follow_new_pointer(
 
     def query(sql, **kwargs):
         if ".pointer`" in sql:
-            return SimpleNamespace(result=lambda **_: [dict(active_id=pointer[0])])
+            if pointer[0] == p.envelope["manifest"]["publication_id"]:
+                return original(sql, **kwargs)
+            return SimpleNamespace(
+                result=lambda **_: [dict(active_id=pointer[0], eligible=None)]
+            )
         if (
             kwargs["job_config"].query_parameters[0].value
             != p.envelope["manifest"]["publication_id"]

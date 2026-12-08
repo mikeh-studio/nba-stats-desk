@@ -6,10 +6,11 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlencode
 
+from nba_api.stats.static.teams import find_team_by_abbreviation
 from starlette.requests import Request
 
 from app.repository._helpers import build_headshot_url
-from app.seasons import DEFAULT_SEASON, validate_season
+from app.seasons import DEFAULT_SEASON, SEASONS, validate_season
 from app.serving.cutover import publication_token
 
 
@@ -90,7 +91,8 @@ class PublishedPlayerScope:
             raise ValueError("Published player release unavailable")
 
         player_name = identity["player_name"]
-        game_log = release["data"]["game_log"]
+        all_games = release["data"]["game_log"]
+        game_log = all_games
         game = None
         played = None
         source_first, source_last = (
@@ -138,12 +140,28 @@ class PublishedPlayerScope:
             for item in release["data"]["summary"]["metrics"]
             if item["aggregation"] == "per_game"
         }
+        trend_keys = ("pts", "reb", "ast", "stl", "blk", "min")
+        latest = game or (
+            game_log[0] if game_log else (all_games[0] if all_games else None)
+        )
+        team_abbr = (
+            latest["team_abbr"]
+            if latest
+            else (identity["team_abbrs"][-1] if identity.get("team_abbrs") else None)
+        )
+        team = find_team_by_abbreviation(team_abbr) if team_abbr else None
         return {
             "player_id": self.player_id,
             "name": player_name,
             "headshot_url": build_headshot_url(self.player_id),
             "initials": "".join(part[0] for part in player_name.split()[:2]),
-            "team": game["team_abbr"] if game else ", ".join(identity["team_abbrs"]),
+            "team": team["full_name"] if team else team_abbr,
+            "team_logo": (
+                f"https://cdn.nba.com/logos/nba/{team['id']}/primary/L/logo.svg"
+                if team
+                else None
+            ),
+            "previous_season": next((s for s in SEASONS if s < self.season), None),
             "game": game,
             "game_date_label": f"{played:%b} {played.day}, {played.year}"
             if played is not None
@@ -152,6 +170,17 @@ class PublishedPlayerScope:
             "first": self.first,
             "last": self.last,
             "game_log_count": len(game_log),
+            "trend_games": [
+                {key: row.get(key) for key in ("game_date", "matchup", *trend_keys)}
+                for row in reversed(game_log)
+            ]
+            if not game
+            else [],
+            "trend_baselines": {
+                key: {"value": summary[key]["value"]}
+                for key in trend_keys
+                if key in summary
+            },
             "game_log": [
                 {
                     **row,
@@ -159,7 +188,7 @@ class PublishedPlayerScope:
                         self.player_id, self.season, publication_id, row["game_id"]
                     ).url(),
                 }
-                for row in game_log[:10]
+                for row in game_log
             ],
             "observed_games": identity["observed_games"],
             "summary": summary,

@@ -807,7 +807,23 @@ p {
   stroke-width: 2;
   stroke-dasharray: 7 6;
 }
-.trend-baseline-label,
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem 0;
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+.trend-legend::before {
+  content: "";
+  width: 1.75rem;
+  border-top: 2px dashed var(--success);
+}
+.trend-legend strong {
+  font-variant-numeric: tabular-nums;
+}
 .trend-tooltip-text {
   fill: var(--ink);
   font-family: var(--font-mono);
@@ -1111,3 +1127,55 @@ details.explain p {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.profile-affiliation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.profile-affiliation img { object-fit: contain; }
+.profile-comp-list li > div:last-child span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.published-game-table { max-width: 100%; }
+.published-game-table th, .published-game-table td { white-space: nowrap; }
+.game-log-pager, .game-log-page-buttons, .game-log-pager label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+.game-log-pager { margin-top: 1rem; }
+.game-log-page-buttons { margin-left: auto; }
+.game-log-pager select { width: auto; min-width: 4rem; }
+.game-log-pager button:disabled { opacity: 0.45; cursor: default; }
+.profile-comp-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.85rem;
+}
+.profile-comp-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.7rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+.profile-comp-list a { font-weight: 650; }
+
+.profile-comp-list li > div:last-child { display: grid; gap: 0.15rem; }
+.player-bio dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 2rem;
+  margin: 0.65rem 0;
+}
+.player-bio dt { color: var(--muted); font-size: 0.8rem; }
+.player-bio dd { margin: 0; font-weight: 600; }

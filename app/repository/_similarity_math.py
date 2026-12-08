@@ -144,6 +144,7 @@ def rank_neighbors(
     *,
     limit: int,
     lens: str | None = None,
+    overall_vectors: dict[int, dict[str, float]] | None = None,
 ) -> list[tuple[dict[str, Any], float]]:
     families = lens_families(lens) if not feature_set.is_legacy else None
     anchor_vector = (
@@ -159,7 +160,13 @@ def rank_neighbors(
             continue
         if families is None:
             assert anchor_vector is not None  # built above when families is None
-            vector = unit_vector(row, feature_set, families=None)
+            vector = (
+                overall_vectors[row_id]
+                if overall_vectors is not None
+                and row_id is not None
+                and row_id in overall_vectors
+                else unit_vector(row, feature_set, families=None)
+            )
             distance = sqrt(
                 sum(
                     (vector.get(name, 0.0) - value) ** 2

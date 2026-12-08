@@ -5,9 +5,12 @@ read-only. No .env files, implicit target, or automatic scheduler activation.
 """
 
 import argparse
+import asyncio
 import json
+import logging
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,7 +44,13 @@ def compose_legacy(app, config):
     return combined
 
 
-def attach_publication(app, core, mode):
+def _refresh_player_controls(mode, authority, scope):
+    if mode() == "production":
+        authority.policy("serving")
+        authority.authorize_scope("serving", scope)
+
+
+def attach_publication(app, core, mode, *, prewarm=False, warm_player_extras=None):
     """Expose verified publication data alongside the existing app's own data."""
     from anyio.from_thread import BlockingPortal
     from app.serving.production_workers import PublicationWorkers
@@ -49,6 +58,7 @@ def attach_publication(app, core, mode):
     from starlette.responses import JSONResponse
 
     workers = PublicationWorkers()
+    recent_player_scope = None
     # The verified Core reader supplies the publication reference for this path.
     # Off and shadow retain its governed fact execution for immediate rollback.
     wire_mode = os.getenv("ASK_SERVING_MODE")
@@ -117,6 +127,7 @@ def attach_publication(app, core, mode):
         return source
 
     def read_published_player(player_id, season, publication_id):
+        nonlocal recent_player_scope
         player = core.application(publication_id).state.published_player(
             player_id, season
         )
@@ -124,12 +135,15 @@ def attach_publication(app, core, mode):
             publication_id is not None and player["publication_id"] != publication_id
         ):
             raise ValueError("Production publication changed during the request")
+        recent_player_scope = time.monotonic(), player["scope"]
         return player
 
     def read_published_search(query, season):
+        nonlocal recent_player_scope
         result = core.application(None).state.published_search(query, season)
         if mode() != "production":
             raise ValueError("Production publication changed during the request")
+        recent_player_scope = time.monotonic(), result["scope"]
         return result
 
     async def bounded_read(reader, *args):
@@ -145,15 +159,64 @@ def attach_publication(app, core, mode):
     portal = None
     previous_lifespan = app.router.lifespan_context
 
+    async def refresh_while_browsing():
+        nonlocal recent_player_scope
+        while True:
+            await asyncio.sleep(5)
+            viewed = recent_player_scope
+            if viewed is None or time.monotonic() - viewed[0] >= 90:
+                continue
+            try:
+                # The source and mode readers share their ordinary short leases.
+                # This path never reads a BigQuery pointer, snapshot, or player.
+                await bounded_read(
+                    _refresh_player_controls, mode, core.authority, viewed[1]
+                )
+            except Exception:
+                # A later verified visit can resume warming after a failure.
+                if recent_player_scope is viewed:
+                    recent_player_scope = None
+
     @asynccontextmanager
     async def publication_lifespan(application):
         nonlocal portal
         async with previous_lifespan(application) as state, BlockingPortal() as active:
             portal = active
+            refresher = None
+
             try:
+                if prewarm:
+                    try:
+                        await bounded_read(warm_release)
+                    except Exception:
+                        logging.getLogger(__name__).warning(
+                            "Publication prewarm unavailable", exc_info=True
+                        )
+                    refresher = asyncio.create_task(refresh_while_browsing())
                 yield state
             finally:
                 portal = None
+                if refresher is not None:
+                    refresher.cancel()
+                    await asyncio.gather(refresher, return_exceptions=True)
+
+    def warm_release():
+        from app.seasons import DEFAULT_SEASON
+
+        if mode() != "production":
+            return
+        # Materialization can outlast the mutable control leases. Exercise the
+        # player gate on the current release again immediately before readiness.
+        roster = core.application(None).state.season_player_ids(DEFAULT_SEASON)
+        if warm_player_extras is not None and mode() == "production":
+            try:
+                warm_player_extras(roster)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Player extras prewarm unavailable", exc_info=True
+                )
+        if mode() == "production":
+            core.application(None).state.season_player_ids(DEFAULT_SEASON)
 
     def active_leaders():
         active = portal
@@ -243,8 +306,11 @@ def create_config(config):
             clock=clock,
             cache_ttl=30,
         )
+    release_client = bigquery.Client(project=config["project"])
+    if hasattr(release_client, "default_job_creation_mode"):
+        release_client.default_job_creation_mode = "JOB_CREATION_OPTIONAL"
     core = ProductionApplication(
-        client=bigquery.Client(project=config["project"]),
+        client=release_client,
         project=config["project"],
         namespace=config["namespace"],
         authority=authority,
@@ -258,10 +324,26 @@ def create_config(config):
         clock=clock,
         cache_ttl=30,
     )
+
+    def warm_player_extras(roster):
+        from app.agent.runtime_policy import get_runtime_policy
+        from app.main import (
+            PLAYER_DETAIL_CACHE_TTL_SECONDS,
+            _warehouse_repository,
+            get_settings,
+        )
+
+        if get_runtime_policy() is None:
+            _warehouse_repository(get_settings()).prewarm_player_extras(
+                roster, PLAYER_DETAIL_CACHE_TTL_SECONDS
+            )
+
     attach_publication(
         legacy,
         core,
         lambda: mode_reader.read_document(mode_reader.policy_path)["mode"],
+        prewarm=True,
+        warm_player_extras=warm_player_extras,
     )
     return compose_legacy(legacy, config)
 

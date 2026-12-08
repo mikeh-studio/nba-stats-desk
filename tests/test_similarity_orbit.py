@@ -137,6 +137,71 @@ def test_comp_orbit_places_closest_comp_nearest_with_family_breakdown(monkeypatc
     assert orbit["is_legacy_profile"] is False
 
 
+def test_prepared_profile_matches_follow_orbit_and_refresh_by_model(monkeypatch):
+    from app.serving.control_cache import ControlCache
+
+    rows = _published_rows()
+    repo = _repository(rows, monkeypatch)
+    expected_by_id = {
+        pid: repo.get_similarity_orbit(pid, limit=3)["neighbors"] for pid in (1, 2)
+    }
+    version = [1]
+    reads = []
+
+    def read(**_):
+        reads.append(version[0])
+        return [{**row, "player_id": str(row["player_id"])} for row in rows]
+
+    repo._profile_model_check = ControlCache(0)
+    monkeypatch.setattr(repo, "_profile_model_version", lambda: version[0])
+    monkeypatch.setattr(repo, "_read_season_similarity_rows", read)
+    for pid in (1, 2):
+        expected = expected_by_id[pid]
+        prepared = repo.get_profile_matches(pid)["neighbors"]
+        assert [r["player_id"] for r in prepared] == [r["player_id"] for r in expected]
+        assert prepared[0]["shared_traits"] == expected[0]["shared_traits"]
+    assert reads == [1]
+    version[0] = 2
+    repo.get_profile_matches(1)
+    assert reads[-1] == 2
+
+
+def test_changed_model_is_retried_after_a_racing_refresh(monkeypatch):
+    rows = _published_rows()
+    repo = _repository(rows, monkeypatch)
+    versions = iter(["first", "changed", "changed", "changed"])
+    monkeypatch.setattr(repo, "_profile_model_version", lambda: next(versions))
+    monkeypatch.setattr(repo, "_read_season_similarity_rows", lambda **_: rows)
+    with pytest.raises(ValueError, match="changed during preparation"):
+        repo.get_profile_matches(1)
+    assert repo.get_profile_matches(1)["neighbors"]
+
+
+def test_profile_matches_clears_cached_version_when_table_disappears_mid_preparation(
+    monkeypatch,
+):
+    from google.api_core.exceptions import NotFound
+
+    rows = _published_rows()
+    repo = _repository(rows, monkeypatch)
+    calls = 0
+
+    def version():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "v1"
+        raise NotFound("similarity table removed")
+
+    monkeypatch.setattr(repo, "_profile_model_version", version)
+    monkeypatch.setattr(repo, "_read_season_similarity_rows", lambda **_: rows)
+
+    assert repo.get_profile_matches(1) == {"player_id": 1, "neighbors": []}
+    assert "version" not in repo._profile_model_check.entries
+    assert repo.get_profile_matches(1) == {"player_id": 1, "neighbors": []}
+    assert calls == 3
+
+
 def test_comp_orbit_lens_rescoring_and_weekly_churn(monkeypatch):
     repo = _repository(_published_rows(), monkeypatch)
 

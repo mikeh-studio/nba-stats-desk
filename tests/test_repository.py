@@ -50,6 +50,46 @@ def test_weighted_similarity_vector_l2_normalizes_components() -> None:
     assert vector["style_dreb_per75"] > 0
 
 
+def test_preloaded_bios_are_limited_to_the_requested_roster_and_expire(monkeypatch):
+    repo = _build_repository()
+    row = dict(
+        player_id=101,
+        height="6-5",
+        weight="210",
+        school=None,
+        country="US",
+        birthdate=None,
+        draft_year=2020,
+    )
+
+    def query(sql, params, *, timeout_seconds):
+        assert params[0].values == (101,)
+        return [row]
+
+    monkeypatch.setattr(repo, "_query", query)
+    monkeypatch.setattr(repo, "get_profile_matches", lambda _: {})
+    repo.prewarm_player_extras((101,), 300)
+    assert repo.preloaded_player_bio(101)["height"] == "6′ 5″"
+    assert repo.preloaded_player_bio(202) is None
+    repo.prewarm_player_extras((101,), 0)
+    assert repo.preloaded_player_bio(101) is None
+
+
+def test_prewarm_player_extras_still_warms_matches_when_bio_query_fails(monkeypatch):
+    repo = _build_repository()
+    warmed_matches = []
+
+    def fail_query(*_args, **_kwargs):
+        raise RuntimeError("bio timeout")
+
+    monkeypatch.setattr(repo, "_query", fail_query)
+    monkeypatch.setattr(repo, "get_profile_matches", warmed_matches.append)
+
+    with pytest.raises(RuntimeError, match="bio timeout"):
+        repo.prewarm_player_extras((101, 202), 300)
+    assert warmed_matches == [101]
+
+
 def test_weighted_similarity_vector_scores_legacy_rows_on_legacy_columns() -> None:
     row = {"norm_season_avg_pts": 3.0, "norm_season_avg_reb": 4.0}
 

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import time
+from datetime import date
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError as BQAPIError
 from google.cloud import bigquery
 
+from app.agent.execution import CURRENT
 from app.agent.source_policy import (
     get_source_policy,
 )
@@ -51,6 +54,82 @@ from app.repository._helpers import (
 
 
 class BigQueryPlayerMixin(BigQuerySimilarityMixin, BigQueryAskMixin):
+    def prewarm_player_extras(self, player_ids: tuple[int, ...], bio_ttl: int) -> None:
+        if (
+            not player_ids
+            or CURRENT.get() is not None
+            or get_source_policy(self.source_policy) is not None
+        ):
+            return
+        first_error: Exception | None = None
+        try:
+            deadline = time.monotonic() + bio_ttl
+            rows = self._query(
+                f"""SELECT player_id, height, weight, school, country, birthdate, draft_year
+                    FROM {self._dim_player_table()} WHERE player_id IN UNNEST(@player_ids)""",
+                [bigquery.ArrayQueryParameter("player_ids", "INT64", player_ids)],
+                timeout_seconds=15,
+            )
+            self._preloaded_player_bios = (
+                deadline,
+                {int(row["player_id"]): row for row in rows},
+            )
+        except Exception as exc:
+            first_error = exc
+        try:
+            self.get_profile_matches(player_ids[0])
+        except Exception as exc:
+            if first_error is None:
+                first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    def preloaded_player_bio(self, player_id: int) -> dict[str, Any] | None:
+        deadline, bios = self._preloaded_player_bios
+        if (
+            time.monotonic() < deadline
+            and CURRENT.get() is None
+            and get_source_policy(self.source_policy) is None
+        ):
+            row = bios.get(player_id)
+            if row is not None:
+                return self._format_player_bio(player_id, row)
+        return None
+
+    def get_player_bio(self, player_id: int) -> dict[str, Any] | None:
+        rows = self._query(
+            f"""SELECT height, weight, school, country, birthdate, draft_year
+                FROM {self._dim_player_table()} WHERE player_id = @player_id LIMIT 1""",
+            [bigquery.ScalarQueryParameter("player_id", "INT64", player_id)],
+        )
+        return self._format_player_bio(player_id, rows[0]) if rows else None
+
+    @staticmethod
+    def _format_player_bio(player_id, row):
+        born = _parse_iso_date(row["birthdate"])
+        today = date.today()
+        age = None
+        if born and born <= today:
+            age = (
+                today.year
+                - born.year
+                - ((today.month, today.day) < (born.month, born.day))
+            )
+        height = row["height"]
+        if height:
+            feet, _, inches = height.partition("-")
+            if feet.isdigit() and inches.isdigit():
+                height = f"{feet}′ {inches}″"
+        return {
+            "player_id": player_id,
+            "height": height,
+            "weight": f"{row['weight']} lb" if row["weight"] else None,
+            "college": row["school"],
+            "country": row["country"],
+            "age": age,
+            "draft_year": row["draft_year"],
+        }
+
     def _fetch_player_identity_from_search_table(
         self, table: str, player_id: int
     ) -> list[dict[str, Any]]:
