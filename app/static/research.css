@@ -34,8 +34,8 @@
 }
 .research-form button:hover,
 .research-pairs button[aria-pressed="true"] {
-  border-color: #e5762b;
-  box-shadow: inset 0 -3px #e5762b;
+  border-color: var(--orange-soft-500);
+  box-shadow: inset 0 -3px var(--orange-soft-500);
 }
 .research-scroll {
   overflow: auto;
@@ -75,7 +75,7 @@
   cursor: pointer;
 }
 .research-panel :focus-visible {
-  outline: 3px solid #e5762b;
+  outline: 3px solid var(--orange-soft-500);
   outline-offset: 3px;
 }
 @media (max-width: 600px) {
