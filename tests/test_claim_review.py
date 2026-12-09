@@ -173,9 +173,9 @@ def test_reference_adapter_controls_and_changed_cells(question):
 
 
 def test_frozen_study_nine_fields_seven_cells_and_focal_scope(tmp_path):
-    from tests.test_teammate_ask import setup
+    from tests.test_teammate_ask import make_agent
 
-    a, _ = setup(tmp_path)
+    a, _ = make_agent(tmp_path)
     payload = a.answer("Using the teammate study, is the difference significant?")
     assert payload["study_status"] == "answered" and validate(payload)["errors"] == []
     manifest = payload["claim_bindings"]

@@ -290,11 +290,11 @@ def test_legacy_identity_error_reports_actual_model_attempts():
 
 
 def test_study_accepts_curated_nickname(tmp_path):
-    from tests.test_teammate_ask import setup, study
+    from tests.test_teammate_ask import make_agent, study
 
     data = study()
     data["scope"]["focal_player_name"] = "Stephen Curry"
-    agent, client = setup(tmp_path, data=data)
+    agent, client = make_agent(tmp_path, data=data)
     result = agent.answer(
         "Using the teammate study, is Steph's assist difference significant when Other Player is out?"
     )
