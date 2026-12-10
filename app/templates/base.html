@@ -3,7 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>{{ page_title }}</title>
+    <title>{{ page_title }}{% if page_title and page_title != site_name %} · {{ site_name }}{% endif %}</title>
+    {% set description = page_description|default(site_description, true) %}
+    <meta name="description" content="{{ description }}" />
+    <meta name="theme-color" content="#0f1113" />
+    <link rel="icon" href="/static/icons/favicon.svg?v={{ static_version }}" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ static_version }}" />
+    <meta property="og:site_name" content="{{ site_name }}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{{ page_title|default(site_name, true) }}" />
+    <meta property="og:description" content="{{ description }}" />
+    <meta property="og:url" content="{{ absolute_url(request, request.url.path) }}" />
+    <meta property="og:image" content="{{ absolute_url(request, '/static/og-image.jpg') }}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="stylesheet" href="/static/fonts/barlow.css?v={{ static_version }}" />
     <link rel="stylesheet" href="/static/tokens.css?v={{ static_version }}" />
     <link rel="stylesheet" href="/static/base.css?v={{ static_version }}" />
@@ -66,6 +80,15 @@
             </section>
           </div>
         </details>
+        <footer class="site-footer">
+          <p class="site-footer-brand"><strong>{{ site_name }}</strong> is an independent analytics project. It is not affiliated with or endorsed by the NBA or its teams.</p>
+          <p class="meta">Statistics come from public NBA box scores; open Source &amp; Coverage above to see what is loaded and how fresh it is. Ask chats are saved in this browser, and your questions are sent to this server to be answered.</p>
+          <nav class="site-footer-links" aria-label="Footer">
+            <a href="{{ repo_url }}#how-ask-answers-a-question">How Ask works</a>
+            <a href="/similarity-methodology">Comps methodology</a>
+            <a href="{{ repo_url }}">Source code</a>
+          </nav>
+        </footer>
       </div>
     </main>
     <script type="module" src="/static/workbench.js?v={{ static_version }}"></script>

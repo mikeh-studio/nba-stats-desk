@@ -14,13 +14,13 @@
     <button class="chat-new" type="button" data-agent-new-chat aria-label="New chat" title="New chat"><img src="/static/icons/plus.svg" alt="" /></button>
   </div>
   <p class="meta storage-notice" role="status" data-storage-notice hidden></p>
-  <section id="chat-history" class="chat-history" data-chat-history hidden aria-label="Chat history">
+  <section id="chat-history" class="chat-history" data-chat-history{% if server_history %} data-server-history{% endif %} hidden aria-label="Chat history">
     <div class="section-heading"><div><h1>Previous chats</h1><p class="meta">Search saved questions and follow-ups. Closing a tab does not delete its chat.</p></div><button class="button secondary" data-history-back type="button">Back to analysis</button></div>
     <label class="history-search">Search questions or players<input type="search" class="input" data-history-search placeholder="Search your chats" /></label>
     <p class="meta" data-history-state role="status"></p>
     <div data-agent-history-list></div>
     <button class="button secondary" data-history-load-more type="button" hidden>Load more chats</button>
-    <p class="meta">History stays in this browser and the local app’s history file; it is not cloud-synced. Browser storage is a recent-chat cache.</p>
+    <p class="meta">{% if server_history %}History stays in this browser and the local app’s history file; it is not cloud-synced. Browser storage is a recent-chat cache.{% else %}Chats are saved only in this browser. Clearing site data removes them.{% endif %}</p>
   </section>
   <div id="chat-analysis" data-chat-analysis role="tabpanel" aria-label="Current chat">
     {% if production_publication_enabled %}<p class="meta">Supported current-season questions use the verified publication. Historical questions use the archive.</p>{% endif %}
@@ -45,12 +45,12 @@
         <p class="meta" role="status">Is this about the current report? Make the connection explicit, or start a separate analysis.</p>
         <button type="button" class="button subtle" data-followup-new-tab>Start a separate analysis in a new tab →</button>
       </div>
-      <details class="ask-settings"><summary>Model settings</summary><div class="ask-settings-body">
+      {% if show_model_settings %}<details class="ask-settings"><summary>Model settings</summary><div class="ask-settings-body">
         <label>Provider <select class="input" data-agent-provider><option value="openai">GPT (OpenAI)</option><option value="claude">Claude (Anthropic)</option><option value="openrouter">OpenRouter</option></select></label>
         <label>Model <select class="input" data-agent-model></select></label>
       </div></details>
       <script type="application/json" data-agent-model-options>{{ agent_model_options | tojson }}</script>
-      <script type="application/json" data-agent-default-models>{{ agent_default_models | tojson }}</script>
+      <script type="application/json" data-agent-default-models>{{ agent_default_models | tojson }}</script>{% endif %}
     </section>
     <div class="ask-starters" data-ask-starters>
       <p class="meta">Try a suggestion, or write your own above.</p>

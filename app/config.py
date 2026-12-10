@@ -137,6 +137,9 @@ class Settings:
     agent_trace_max_records: int = 100
     agent_trace_retention_days: int = 7
     agent_history_enabled: bool = False
+    # Public origin (e.g. https://stats.example.com) for absolute links in
+    # page metadata; falls back to the request's own origin when unset.
+    public_base_url: str | None = None
     agent_history_path: str = "local_notes/ask_history/ask_chat_history.jsonl"
     performance_cache_prewarm_enabled: bool = True
     freshness_offseason_start: date = date(2026, 6, 20)
@@ -292,6 +295,8 @@ def _settings_from_env(settings_type: type[Settings]) -> Settings:
         agent_trace_max_records=int(os.getenv("AGENT_TRACE_MAX_RECORDS") or "100"),
         agent_trace_retention_days=int(os.getenv("AGENT_TRACE_RETENTION_DAYS") or "7"),
         agent_history_enabled=_env_bool("AGENT_HISTORY_ENABLED", False),
+        public_base_url=(os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+        or None,
         agent_history_path=os.getenv(
             "AGENT_HISTORY_PATH",
             "local_notes/ask_history/ask_chat_history.jsonl",
