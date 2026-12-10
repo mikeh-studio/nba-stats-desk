@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="error-page" aria-labelledby="error-title">
+  <p class="eyebrow">Error {{ status_code }}</p>
+  <h1 id="error-title">{{ error_title }}</h1>
+  <p>{{ error_message }}</p>
+  <div class="error-actions">
+    <a class="button" href="/ask">Go to Ask</a>
+    <a class="button secondary" href="/comps">Browse player comps</a>
+  </div>
+</section>
+{% endblock %}

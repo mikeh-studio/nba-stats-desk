@@ -29,6 +29,19 @@ pages are retired: `/performance`, `/what-changed` and `/visualize` redirect to
 data. The verified-publication mode also supports direct links to its Performance view.
 `/similarity-map` redirects to `/comps`.
 
+Every page shares a footer (independence note, where chats are saved, and links
+to the methodology and source) and the same metadata: description, icons and
+link-preview tags. Set `PUBLIC_BASE_URL` so preview URLs are absolute HTTPS links.
+Browser navigations to a missing or malformed page get an HTML "Page not found"
+page; unexpected failures get "Something went wrong". API paths and non-browser
+clients keep JSON errors. `/robots.txt` keeps crawlers off `/api/`, and
+`/favicon.ico` redirects to the SVG icon.
+
+Responses over 1 KB are gzipped except the Ask SSE stream. All responses carry
+baseline security headers (`X-Frame-Options`, `frame-ancestors 'none'`,
+`Referrer-Policy`, `Permissions-Policy`, `nosniff`); a full Content-Security-Policy
+and HSTS are left to the deployment edge. `HEAD` works on pages but not on `/api/`.
+
 ### JSON Routes
 
 - `/api/what-changed` (`period=four_games|week`, `season_type=Regular Season|Playoffs`, optional `as_of=YYYY-MM-DD`)
@@ -119,7 +132,9 @@ performance payload is prewarmed on app startup when
 `/ask` answers questions over curated warehouse outputs. The default reference
 planner needs no model credentials. For model-backed planning, install a compatible
 provider, select it with `ASK_INTELLIGENCE_PROVIDER`, and configure its model and
-credentials. An API key alone does not select a provider. See the
+credentials. An API key alone does not select a provider. The page's model
+picker is a developer control shown only to direct localhost visitors; everyone
+else gets the configured provider and model. See the
 [provider setup guide](intelligence-runtime.md) and the
 [OpenRouter notes](ask-workspace.md#openrouter). Use `/api/agent/ask` for blocking JSON responses and
 `/api/agent/ask/stream` for SSE streaming.

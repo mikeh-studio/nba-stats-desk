@@ -20,9 +20,15 @@ from uuid import uuid4
 from anyio.to_thread import current_default_thread_limiter
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
+    PlainTextResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
@@ -31,6 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, StrictInt, model_validator
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agent.capacity import CapacityExceeded, Delivery, admission
 from app.agent.conversation import get_conversation_store
@@ -87,11 +94,23 @@ from app.serving.published_player import (
     PublishedPlayerScope,
     player_search_items,
 )
+from app.site import (
+    REPO_URL,
+    ROBOTS_TXT,
+    SITE_DESCRIPTION,
+    SITE_NAME,
+    CompressionMiddleware,
+    HeadAsGetMiddleware,
+    SecurityHeadersMiddleware,
+    absolute_url,
+    error_page_copy,
+    wants_html_page,
+)
 from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261208-design-tokens"
+STATIC_VERSION = "20261210-production-polish"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -103,6 +122,10 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals["static_version"] = STATIC_VERSION
 templates.env.globals["static_js_modules"] = STATIC_JS_MODULES
 templates.env.globals["available_seasons"] = SEASONS
+templates.env.globals["site_name"] = SITE_NAME
+templates.env.globals["site_description"] = SITE_DESCRIPTION
+templates.env.globals["repo_url"] = REPO_URL
+templates.env.globals["absolute_url"] = absolute_url
 TRACKING_CAP = 8
 HEALTH_CACHE_TTL_SECONDS = 60
 PERFORMANCE_CACHE_TTL_SECONDS = 900
@@ -581,6 +604,69 @@ class TrustedRuntimeBoundary:
 app.add_middleware(LocalDevSourceBoundary)
 app.add_middleware(SeasonMiddleware)
 app.add_middleware(TrustedRuntimeBoundary)
+# Outermost last: HEAD becomes GET before compression and headers apply.
+app.add_middleware(CompressionMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(HeadAsGetMiddleware)
+
+
+def _error_page(request: Request, status_code: int) -> HTMLResponse:
+    title, message = error_page_copy(status_code)
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {
+            "request": request,
+            "page_title": title,
+            "error_title": title,
+            "error_message": message,
+            "status_code": status_code,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
+    # Browser navigations get a page; API clients and tests keep JSON details.
+    if exc.status_code in {404, 405} or exc.status_code >= 500:
+        if wants_html_page(request):
+            return _error_page(
+                request, 404 if exc.status_code == 405 else exc.status_code
+            )
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError) -> Response:
+    # A malformed page URL such as /players/abc is a missing page to a visitor.
+    if wants_html_page(request):
+        return _error_page(request, 404)
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error(request: Request, exc: Exception) -> Response:
+    if wants_html_page(request):
+        return _error_page(request, 500)
+    return PlainTextResponse("Internal Server Error", status_code=500)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots_txt() -> Response:
+    return Response(
+        ROBOTS_TXT,
+        media_type="text/plain",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> RedirectResponse:
+    return RedirectResponse(
+        f"/static/icons/favicon.svg?v={STATIC_VERSION}", status_code=301
+    )
 
 
 def _dependency_override_value(callable_: Any) -> Any | None:
@@ -2428,6 +2514,10 @@ def ask_page(
             or settings.anthropic_api_key
             or settings.openrouter_api_key
         ),
+        # Choosing a provider/model is a developer control: show it only to
+        # someone running the app on this machine, not to proxied visitors.
+        "show_model_settings": is_direct_local(request),
+        "server_history": settings.agent_history_enabled,
         "agent_model_options": AGENT_MODEL_OPTIONS,
         "agent_default_models": {
             "openai": settings.openai_agent_model,
