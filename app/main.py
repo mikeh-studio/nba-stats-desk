@@ -110,7 +110,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261210-production-polish"
+STATIC_VERSION = "20261211-data-colors"
 
 
 def _static_js_modules() -> tuple[str, ...]:

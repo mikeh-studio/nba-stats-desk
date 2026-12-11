@@ -711,10 +711,10 @@ p {
   background: var(--accent);
 }
 .good {
-  color: var(--success);
+  color: var(--data-positive);
 }
 .bad {
-  color: var(--danger);
+  color: var(--data-negative);
 }
 .tab-list,
 .stat-toggle-group {
@@ -776,15 +776,15 @@ p {
 }
 .trend-line {
   fill: none;
-  stroke: var(--accent-hot);
+  stroke: var(--data-series-1);
   stroke-width: 3;
 }
 .trend-area {
-  fill: rgb(var(--orange-500-rgb) / 0.14);
+  fill: rgb(var(--data-series-1-rgb) / 0.14);
 }
 .trend-dot {
   fill: var(--highlight);
-  stroke: var(--accent);
+  stroke: var(--data-series-1);
   stroke-width: 2;
 }
 .trend-baseline {
@@ -853,7 +853,7 @@ p {
   height: 100%;
   min-width: 0.25rem;
   border-radius: 0;
-  background: var(--accent);
+  background: var(--data-magnitude);
 }
 details.explain {
   border-top: 1px solid rgb(var(--white-rgb) / 0.08);

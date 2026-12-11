@@ -320,16 +320,16 @@ body:has(.ask-desk) .publication-health {
   border: 0;
 }
 .percentile-cell meter::-webkit-meter-optimum-value {
-  background: var(--accent-hot);
+  background: var(--data-magnitude);
 }
 .percentile-cell meter::-moz-meter-bar {
-  background: var(--accent-hot);
+  background: var(--data-magnitude);
 }
 .change-up {
-  color: var(--success);
+  color: var(--data-positive);
 }
 .change-down {
-  color: var(--accent-hot);
+  color: var(--data-negative);
 }
 .table-scroll {
   overflow-x: auto;
@@ -387,11 +387,11 @@ body:has(.ask-desk) .publication-health {
 }
 .agent-line {
   fill: none;
-  stroke: var(--accent-hot);
+  stroke: var(--data-series-1);
   stroke-width: 2;
 }
 .agent-dot {
-  fill: var(--accent-hot);
+  fill: var(--data-series-1);
   stroke: var(--ink);
   stroke-width: 1;
 }
@@ -409,7 +409,7 @@ body:has(.ask-desk) .publication-health {
   font-size: 12px;
 }
 .agent-bar {
-  fill: var(--accent-hot);
+  fill: var(--data-series-1);
 }
 .agent-tooltip {
   opacity: 0;
@@ -610,8 +610,8 @@ body:has(.ask-desk) .publication-health {
 .comparison-explorer summary { cursor: pointer; color: var(--ink); }
 .explorer-metric { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; }
 .explorer-metric select { max-width: 200px; }
-.comparison-game-dot { fill: var(--accent-hot); stroke: var(--surface); stroke-width: 1; }
-.comparison-game-dot.both { fill: #83b5db; }
+.comparison-game-dot { fill: var(--data-series-2); stroke: var(--surface); stroke-width: 1; }
+.comparison-game-dot.both { fill: var(--data-series-1); }
 [data-explore-point]:focus .comparison-game-dot, [data-explore-point]:hover .comparison-game-dot { stroke: var(--ink); stroke-width: 3; }
 .comparison-game-detail { min-height: 3rem; border: 1px solid var(--line); padding: 0.75rem; font-size: 0.85rem; }
 
@@ -781,6 +781,10 @@ body:has(.ask-desk) .publication-health {
 .drawer-views { display:flex; gap:6px; }
 .drawer-views .button { flex:1; padding:8px 6px; font-size:13px; text-transform:none; background:transparent; color:var(--gray-350); border-color:var(--gray-600); }
 .drawer-views [aria-pressed="true"] { border-color:var(--accent-hot); color:var(--white); background:var(--accent-hot); }
+/* The marker and game dots are this player's data, not the brand. */
+.distribution-chart .drawer-marker { stroke: var(--data-series-1); }
+.distribution-chart .drawer-marker.is-ineligible { stroke: var(--gray-350); }
+.distribution-chart .drawer-game-point { fill: var(--data-series-1); opacity: 0.75; }
 .drawer-caption { margin:12px 0; }
 .drawer-value { display:flex; align-items:baseline; gap:10px; }
 .drawer-value strong { font-size:26px; } .drawer-value span { font-size:13px; color:var(--gray-350); }
