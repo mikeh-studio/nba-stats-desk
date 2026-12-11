@@ -1537,13 +1537,20 @@ function loadHistoryState() {
   }
 }
 
+// Only a local app with AGENT_HISTORY_ENABLED keeps a server-side history file.
+function serverHistoryEnabled() {
+  return Boolean(document.querySelector("[data-chat-history][data-server-history]"));
+}
+
 function saveHistoryState(nextState) {
   const storage = storageProvider();
   const normalized = normalizeHistoryState(nextState);
   historyState = normalized;
   if (!storage) {
     storageNotice(
-      "Browser storage is unavailable. Saving this chat depends on the local app’s history file.",
+      serverHistoryEnabled()
+        ? "Browser storage is unavailable. Saving this chat depends on the local app’s history file."
+        : "Browser storage is unavailable, so this chat won’t be saved after you leave the page.",
     );
     return false;
   }
@@ -1566,13 +1573,17 @@ function saveHistoryState(nextState) {
         Math.min(normalized.conversations.length, HISTORY_CONVERSATION_CAP)
       )
         storageNotice(
-          "Browser storage is nearly full. Some chats are only available from the local app’s history file; keep this page open if that file is unavailable.",
+          serverHistoryEnabled()
+            ? "Browser storage is nearly full. Some chats are only available from the local app’s history file; keep this page open if that file is unavailable."
+            : "Browser storage is nearly full, so older chats were removed from this browser.",
         );
       return true;
     } catch {
       if (candidate.conversations.length === 0) {
         storageNotice(
-          "Browser storage is unavailable. This chat remains on screen; saving depends on the local app’s history file.",
+          serverHistoryEnabled()
+            ? "Browser storage is unavailable. This chat remains on screen; saving depends on the local app’s history file."
+            : "Browser storage is unavailable. This chat stays on screen but won’t be saved after you leave the page.",
         );
         return false;
       }
@@ -1978,22 +1989,21 @@ function handleStreamEvent(eventName, payload, state) {
     return;
   }
   if (eventName === "plan") {
-    if (statusEl) statusEl.textContent = `Route ${payload.route || "planned"}`;
+    if (statusEl) statusEl.textContent = "Planning the answer…";
     return;
   }
   if (eventName === "tool_start") {
-    if (statusEl) statusEl.textContent = `Calling ${payload.name || "tool"}`;
+    if (statusEl) statusEl.textContent = "Gathering stats…";
     return;
   }
   if (eventName === "tool_end") {
-    if (statusEl)
-      statusEl.textContent = `${payload.name || "Tool"} ${payload.status || "done"}`;
+    if (statusEl) statusEl.textContent = "Checking the numbers…";
     return;
   }
   if (eventName === "answer_delta") {
     state.answerText += payload.delta || "";
     if (requestIsVisible(state)) setInterimAnswer(state.answerText);
-    if (statusEl) statusEl.textContent = "Writing";
+    if (statusEl) statusEl.textContent = "Writing the answer…";
     return;
   }
   if (eventName === "final") {
@@ -2042,6 +2052,10 @@ function readJsonScript(selector, fallback) {
 
 const MODEL_OPTIONS = readJsonScript("[data-agent-model-options]", {});
 const DEFAULT_MODELS = readJsonScript("[data-agent-default-models]", {});
+
+function hasModelPicker() {
+  return document.querySelector("[data-agent-provider]") instanceof HTMLSelectElement;
+}
 
 function selectedProvider() {
   const select = document.querySelector("[data-agent-provider]");
@@ -2149,9 +2163,13 @@ function buildAskBody(question, selection, conversationId = activeConversationId
   const body = {
     question,
     conversation_id: conversationId,
-    provider: selectedProvider(),
-    model: selectedModel(),
   };
+  // Without the developer model picker the server applies its configured
+  // defaults, so public pages never request a specific provider or model.
+  if (hasModelPicker()) {
+    body.provider = selectedProvider();
+    body.model = selectedModel();
+  }
   const conversation = historyState.conversations.find(
     (item) => item.id === conversationId,
   );

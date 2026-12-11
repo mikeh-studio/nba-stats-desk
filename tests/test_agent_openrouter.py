@@ -5,6 +5,8 @@ from unittest.mock import Mock
 import pytest
 from app.agent.openrouter_client import OpenRouterResponsesClient
 from app.agent.service import AgentDisabledError, StatsAgent
+from app.main import app
+from fastapi.testclient import TestClient
 from jsonschema import ValidationError
 from openai.types.chat import ChatCompletion
 from tests.test_agent_service import AgentServiceFakeRepository, _settings
@@ -174,7 +176,10 @@ def test_http_routes_keep_selected_openrouter_model(monkeypatch, model, endpoint
 
 def test_selector_and_wrong_provider_model_rejection():
     client = build_client(settings=_test_settings())
-    page = client.get("/ask")
+    # The picker renders for direct local visitors only.
+    page = TestClient(
+        app, base_url="http://localhost", client=("127.0.0.1", 50000)
+    ).get("/ask")
     assert 'value="openrouter"' in page.text
     assert MODEL in page.text and "qwen/qwen3-235b-a22b-2507" in page.text
     bad = client.post(

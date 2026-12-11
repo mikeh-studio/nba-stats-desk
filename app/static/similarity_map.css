@@ -703,3 +703,13 @@
     height: 460px;
   }
 }
+
+.similarity-webgl-note {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 12rem;
+  padding: var(--space-8);
+  text-align: center;
+  line-height: 1.5;
+}
