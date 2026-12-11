@@ -12,6 +12,15 @@
  * `-rgb` companions hold space-separated channels for translucent colors:
  * `rgb(var(--orange-500-rgb) / 0.5)` computes to `rgba(240, 78, 35, 0.5)`.
  *
+ * Data colors are separate from the brand. Orange/red marks interaction and
+ * identity (nav, buttons, focus); data marks use the `--data-*` roles below so
+ * a top percentile or a decline never borrows the brand color. Every data hue
+ * was checked with the dataviz palette validator on the dark surface:
+ *   - magnitude/series-1 blue: 4.1:1 on the meter track, 5.1:1 on surface.
+ *   - series-1 vs series-2 (blue/amber): normal-vision dE 32, CVD dE 28.
+ *   - positive vs negative (green/orchid): normal-vision dE 32, CVD dE 17.5;
+ *     orchid sits dE 20+ from every brand red, where the old red sat at 6.
+ *
  * The type and spacing scales are defined here first and adopted page by page;
  * values that are not yet on a scale remain literal until they are snapped.
  */
@@ -54,6 +63,10 @@
   --gold-400: #f0c823;
   --gold-400-rgb: 240 200 35;
   --blue-400: #69b5fa;
+  --blue-500: #338ced;
+  --blue-500-rgb: 51 140 237;
+  --amber-500: #d28e05;
+  --orchid-400: #c86dd7;
 
   /* Semantic: surfaces, text and lines */
   --bg: var(--gray-950);
@@ -72,9 +85,13 @@
   --success: var(--green-400);
   --danger: var(--red-400);
 
-  /* Semantic: data encodings */
-  --data-positive: var(--success);
-  --data-negative: var(--danger);
+  /* Semantic: data encodings (never the brand accent) */
+  --data-magnitude: var(--blue-500); /* percentile and other 0-100 meters */
+  --data-series-1: var(--blue-500); /* single-series lines, bars, markers */
+  --data-series-1-rgb: var(--blue-500-rgb);
+  --data-series-2: var(--amber-500); /* second group in two-group charts */
+  --data-positive: var(--green-400); /* better than the baseline */
+  --data-negative: var(--orchid-400); /* worse than the baseline */
 
   /* Typography */
   --font-body: "Barlow", ui-sans-serif, Arial, sans-serif;
