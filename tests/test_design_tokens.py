@@ -18,7 +18,7 @@ EXCLUDED = {"tokens.css", "jobs.css"}
 # Raw color literals still outside tokens.css. Lower these as pages move onto
 # tokens; never raise them. A new color belongs in tokens.css.
 RAW_COLOR_BUDGET = {
-    "ask.css": 14,
+    "ask.css": 13,
     "base.css": 2,
     "compare.css": 0,
     "performance.css": 5,
@@ -72,7 +72,10 @@ def test_primitives_are_never_redefined_outside_tokens() -> None:
     primitives = {
         name
         for name in _token_names()
-        if re.match(r"--(gray|cream|white|black|orange|red|green|gold|blue)\b", name)
+        if re.match(
+            r"--(gray|cream|white|black|orange|red|green|gold|blue|amber|orchid)\b",
+            name,
+        )
     }
     assert primitives
     for name, css in _page_stylesheets().items():
