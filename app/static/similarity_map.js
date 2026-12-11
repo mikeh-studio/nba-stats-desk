@@ -87,8 +87,45 @@ import {
 
   // ---------- shared ----------
 
+  // Plotly's 3D scenes need WebGL. Without it Plotly paints its own
+  // "WebGL is not supported" banner over the page, so the charts are skipped
+  // instead and the comp lists, which carry the same results, stay usable.
+  const WEBGL_AVAILABLE = (() => {
+    try {
+      const canvas = document.createElement("canvas");
+      return Boolean(
+        window.WebGLRenderingContext &&
+          (canvas.getContext("webgl2") || canvas.getContext("webgl")),
+      );
+    } catch {
+      return false;
+    }
+  })();
+
+  function withNoopEvents(el) {
+    if (el && typeof el.on !== "function") {
+      el.on = () => {};
+    }
+    return Promise.resolve(el);
+  }
+
+  const PLOTLY_WITHOUT_WEBGL = {
+    newPlot: withNoopEvents,
+    react: withNoopEvents,
+    relayout: (el) => Promise.resolve(el),
+    Plots: { resize: () => {} },
+  };
+
   function plotly() {
-    return window.Plotly;
+    return WEBGL_AVAILABLE ? window.Plotly : PLOTLY_WITHOUT_WEBGL;
+  }
+
+  function showWebglNotice(el, message) {
+    const note = document.createElement("div");
+    note.className = "similarity-webgl-note meta";
+    note.setAttribute("role", "note");
+    note.textContent = message;
+    el.replaceChildren(note);
   }
 
   function showEmpty(el, message) {
@@ -1458,7 +1495,18 @@ import {
   }
 
   function init() {
-    if (!window.Plotly) {
+    if (!WEBGL_AVAILABLE) {
+      showWebglNotice(
+        orbitEl,
+        "The 3D orbit needs WebGL, which is turned off or unsupported in this browser. The comps list beside it shows the same matches.",
+      );
+      showWebglNotice(
+        galaxyEl,
+        "The 3D league map needs WebGL, which is turned off or unsupported in this browser. Comp Orbit’s list still shows each player’s closest comps.",
+      );
+      const legend = $("orbit-legend");
+      if (legend) legend.hidden = true;
+    } else if (!window.Plotly) {
       showEmpty(orbitEl, "3D rendering library failed to load.");
       $("similarity-status-headline").textContent = "Unavailable";
       return;

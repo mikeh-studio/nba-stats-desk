@@ -189,7 +189,10 @@ set `ASK_INTELLIGENCE_PROVIDER` to its registered name, and configure that
 provider's model and credentials. Setting an API key alone does not select it.
 The [provider setup guide](docs/intelligence-runtime.md) explains selection and
 limits; OpenRouter is covered by mocked tests only. Keep
-`AGENT_HISTORY_ENABLED=false` for public deployments.
+`AGENT_HISTORY_ENABLED=false` for public deployments. Set `PUBLIC_BASE_URL` to
+the site's public origin so link previews use absolute HTTPS URLs. The Ask model
+picker appears only to direct localhost visitors; proxied visitors get the
+server's configured provider and model.
 
 The normal app command above does not turn on the publication reader. To use a
 release, configure the separate [publication launcher](docs/core-production-preparation.md)

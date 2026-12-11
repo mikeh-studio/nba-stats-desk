@@ -1522,8 +1522,9 @@ def test_ask_page_smoke() -> None:
     ):
         assert 'from "./ask_claim_bindings.js"' in (static_dir / module).read_text()
     assert "data-health-status" in response.text
-    assert "data-agent-provider" in response.text
-    assert "data-agent-model" in response.text
+    # The model picker is a developer control; test clients are not local.
+    assert "data-agent-provider" not in response.text
+    assert "data-agent-model-options" not in response.text
     assert "data-chat-tabs" in response.text
     assert "data-chat-more" in response.text
     assert "data-ask-composer" in response.text
@@ -1537,14 +1538,22 @@ def test_ask_page_smoke() -> None:
     # Each answer owns its profile and evidence; the timeline is mounted here.
     assert "data-agent-answer" in response.text
     assert f"/static/ask.css?v={STATIC_VERSION}" in response.text
-    assert "gpt-6-astra" in response.text
-    assert "gpt-5.6-sol" in response.text
-    assert "gpt-5.6-terra" in response.text
-    assert "gpt-5.6-luna" in response.text
-    assert "claude-fable-5-1" in response.text
-    assert "claude-opus-5" in response.text
-    assert "claude-sonnet-5" in response.text
-    assert "Claude (Anthropic)" in response.text
+    assert "gpt-6-astra" not in response.text
+    assert "Claude (Anthropic)" not in response.text
+    local = TestClient(
+        app, base_url="http://localhost", client=("127.0.0.1", 50000)
+    ).get("/ask")
+    for option in (
+        "gpt-6-astra",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "claude-fable-5-1",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "Claude (Anthropic)",
+    ):
+        assert option in local.text
     assert '<a class="brand-title" href="/ask">NBA Stats Desk</a>' in response.text
     assert ">ASK</a>" in response.text
     # Trimmed navigation: Ask and Comps; players stay reachable through search.
