@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The Ask account database is server-only. FastAPI enforces ownership.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -9,7 +9,7 @@ const words = new Set(("rebounding passing rating ratings plus minus pattern pat
 + "season seasons regular playoffs playoff postseason pre all entire last past previous prior current year years month months week weeks day days date dates window period periods range recent recently since before after during between until over under every first second third fourth half quarter "
 + "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec today yesterday tonight "
 + "explanation detail details meaning means value values numbers number statistic statistics stat stats evidence source sources log logs coverage available missing qualify qualified qualification enough "
-+ "up out off floor court win wins loss losses winning losing home away split splits include including exclude excluding besides except change use keep narrow focus highlight highest lowest best worst peak low high top bottom single start end per36 per100 true effective difference differences gap").split(/\s+/));
++ "up out off floor court win wins loss losses winning losing home away split splits include including exclude excluding besides except change use using keep narrow focus highlight highest lowest best worst peak low high top bottom single start end per36 per100 true effective difference differences gap").split(/\s+/));
 const tokens = text => String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 const opponentSplitMetricWords = new Set((
   "gp games played game count pts points point ppg scoring reb rebounds rebound rbs boards rpg "

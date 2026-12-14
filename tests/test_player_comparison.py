@@ -325,3 +325,35 @@ def test_comparison_distributions_use_exact_player_and_date_scope(evidence):
         "max": 2,
     }
     assert steals["left"]["percentile"] is None
+
+
+def test_both_phases_comparison_before_playoffs(evidence):
+    from dataclasses import replace
+
+    scope_key = ("2026-27", "Regular Season")
+    regular = replace(
+        evidence,
+        rows=[
+            dict(
+                row,
+                season=scope_key[0],
+                season_type=scope_key[1],
+                game_date=row["game_date"].replace("-05-", "-11-"),
+            )
+            for row in evidence.rows
+        ],
+        covered_scopes=frozenset({scope_key}),
+        data_through={scope_key: "2026-11-06"},
+    )
+    question = "Compare Jalen Brunson and Victor Wembanyama from 2026-11-01 through 2026-11-05 in both phases."
+    window = comparison_scope(question, "2026-27", date(2026, 12, 14))
+    result = build_comparison(question, regular, source_players(regular), window)
+    assert result["status"] == "ok"
+    assert result["semantic_evidence"]["data_through"] == "2026-11-06"
+    assert result["semantic_evidence"]["scope"]["phases"] == [
+        "Regular Season",
+        "Playoffs",
+    ]
+    window["end"] = date(2027, 6, 1)
+    with pytest.raises(SemanticError, match="Missing .*Playoffs"):
+        build_comparison(question, regular, source_players(regular), window)

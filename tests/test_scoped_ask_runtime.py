@@ -426,3 +426,27 @@ def test_position_context_is_refused_before_durable_admission(installed, streami
     assert result.status_code == 403
     assert authority.events == []
     assert sent == []
+
+
+@pytest.mark.parametrize("suffix", ["", "/stream"])
+def test_guest_runtime_ignores_account_cookie(installed, monkeypatch, suffix):
+    client = installed[0]
+    monkeypatch.setattr(
+        "app.accounts.account_uid", lambda *_: pytest.fail("account lookup")
+    )
+    headers = {
+        "Cookie": "__Host-ask_session=other-local-port",
+        "X-Ask-Account": "@guest",
+    }
+    response = client.post(
+        "/api/agent/ask" + suffix, json={"question": QUESTION}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert "X-Ask-Private" not in response.headers
+    assert "set-cookie" not in response.headers
+    headers["X-Ask-Account"] = "private-user"
+    rejected = client.post(
+        "/api/agent/ask" + suffix, json={"question": QUESTION}, headers=headers
+    )
+    assert rejected.status_code == 409
+    assert rejected.headers["X-Ask-Account-Changed"] == "1"

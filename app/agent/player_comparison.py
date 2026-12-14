@@ -18,7 +18,7 @@ from app.agent.semantics import (
     aggregate,
     load_contract,
 )
-from app.seasons import season_bounds
+from app.seasons import coverage_bounds, season_bounds
 
 COMPARISON_SECTIONS = (
     (
@@ -301,8 +301,27 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
         )
 
     summaries = [
-        build_overview(p["player_name"], evidence, players, scope, p) for p in resolved
+        build_overview(p["player_name"], evidence, players, scope, p, interactive=False)
+        for p in resolved
     ]
+    # A shared window can end before the first playoff game. Include only
+    # intersecting phases, as in each overview's source coverage check.
+    through_dates = []
+    for season in scope["seasons"]:
+        for phase in scope["phases"]:
+            first, last = coverage_bounds(season, phase)
+            if first <= scope["end"] and last >= scope["start"]:
+                through = evidence.data_through.get((season, phase))
+                if not through:
+                    raise SemanticError(
+                        "unsupported_coverage",
+                        f"Missing {season} {phase} source coverage.",
+                    )
+                through_dates.append(through)
+    if not through_dates:
+        raise SemanticError(
+            "unsupported_coverage", "No phase coverage for these dates."
+        )
     contract = load_contract()
     profiles = []
     for player, summary in zip(resolved, summaries):
@@ -449,11 +468,7 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
             "min_games": contract.min_games,
             "source": evidence.source,
             "snapshot_id": evidence.snapshot_id,
-            "data_through": max(
-                evidence.data_through[(s, p)]
-                for s in scope["seasons"]
-                for p in scope["phases"]
-            ),
+            "data_through": max(through_dates),
             "context_question": canonical,
             "preferred_metric": next(
                 (

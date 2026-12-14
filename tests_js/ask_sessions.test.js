@@ -5,6 +5,7 @@ import {
   openTab,
   closeTab,
   matchesSession,
+  chatTabLabel,
 } from "../app/static/ask_sessions.js";
 import {
   overviewPresentation,
@@ -143,4 +144,17 @@ test("playoff comparison label preserves the regular-season baseline phase", () 
   const overview = overviewPresentation(data);
   assert.match(overview.comparison, /^Regular Season/);
   assert.equal(overview.scope.phases[0], "Playoffs");
+});
+
+test("tab labels use the opening topic and custom names remain searchable", () => {
+  const payload = { player_profile: { player: { player_name: "VJ Edgecombe" } } };
+  const chat = { turns: [{ question: "Show me his points", payload }] };
+  assert.equal(chatTabLabel(chat), "Edgecombe · Scoring");
+  chat.turns[0].question = "How many points over the last 5 games?";
+  assert.equal(chatTabLabel(chat), "Edgecombe · Last 5");
+  assert.equal(matchesSession(chat, "scouting points", "Scouting"), true);
+  assert.equal(chatTabLabel(), "New question");
+  assert.ok(chatTabLabel({ title: "Show me a really long question about a specific basketball game" }).length <= 26);
+  const state = openTab({ titles: { a: "Scouting" } }, "a");
+  assert.equal(closeTab(state, "a").titles.a, "Scouting");
 });

@@ -541,3 +541,27 @@ def test_pts_candidate_rejects_new_game_filters_before_reading_totals(
     )
     with pytest.raises(ServingError, match="unsupported_candidate_question"):
         service.ask(QUESTION, SimpleNamespace(ask_intelligence_provider="reference"))
+
+
+@pytest.mark.parametrize("suffix", ["", "/stream"])
+def test_guest_runtime_ignores_account_cookie(candidate_client, monkeypatch, suffix):
+    client = candidate_client[0]
+    monkeypatch.setattr(
+        "app.accounts.account_uid", lambda *_: pytest.fail("account lookup")
+    )
+    headers = {
+        "Cookie": "__Host-ask_session=other-local-port",
+        "X-Ask-Account": "@guest",
+    }
+    response = client.post(
+        "/api/agent/ask" + suffix, json={"question": QUESTION}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert "X-Ask-Private" not in response.headers
+    assert "set-cookie" not in response.headers
+    headers["X-Ask-Account"] = "private-user"
+    rejected = client.post(
+        "/api/agent/ask" + suffix, json={"question": QUESTION}, headers=headers
+    )
+    assert rejected.status_code == 409
+    assert rejected.headers["X-Ask-Account-Changed"] == "1"

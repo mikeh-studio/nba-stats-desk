@@ -13,6 +13,12 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+from app.agent.account_usage import (
+    capture_interrupted_claude_stream,
+    capture_usage,
+    mark_transport_started,
+)
+
 _MAX_OUTPUT_TOKENS = 16000
 
 # JSON Schema keywords the Anthropic structured-output validator rejects
@@ -184,6 +190,8 @@ class _AdapterResponses:
 
 
 class ClaudeResponsesClient:
+    meter_at_dispatch = True
+
     def __init__(
         self,
         *,
@@ -250,9 +258,15 @@ class ClaudeResponsesClient:
         # answers at this max_tokens routinely outlast a non-streaming read
         # timeout, while a live stream keeps the connection alive.
         on_text_delta = kwargs.get("on_output_text_delta")
+        mark_transport_started(model)
         with client.messages.stream(**request) as stream:
-            if on_text_delta is not None:
-                for delta in stream.text_stream:
-                    on_text_delta(delta)
-            message = stream.get_final_message()
+            try:
+                if on_text_delta is not None:
+                    for delta in stream.text_stream:
+                        on_text_delta(delta)
+                message = stream.get_final_message()
+            except Exception:
+                capture_interrupted_claude_stream(stream)
+                raise
+            capture_usage(getattr(message, "usage", None))
         return _AdapterResponse(message)

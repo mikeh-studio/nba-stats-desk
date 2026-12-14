@@ -11,6 +11,15 @@ const opportunity = (point, metric) => metric.key === 'ts_pct' && point.componen
   : finite(point.attempts) ? point.attempts + ' ' + (({fga:'FGA',fta:'FTA',fg3a:'3PA'})[point.attempt_field] || point.attempt_field || 'attempts') : '';
 let dialog, trigger;
 
+export function clearMetricDrawer() {
+  trigger = null;
+  if (!dialog) return;
+  dialog.close();
+  dialog.replaceChildren();
+  dialog.remove();
+  dialog = null;
+}
+
 export function distributionChart(metric, view) {
   const data = metric.distribution?.[view], summary = data?.summary;
   if (!finite(summary?.n) || summary.n <= 0) return '<p class="drawer-empty">No ' + (view === 'among_players' ? 'qualified players' : 'valid game observations') + ' in this period.</p>';

@@ -22,15 +22,19 @@ same process.
 - `/comps`
 - `/compare`
 
-`/` redirects to `/ask`, the homepage. The navigation shows Ask and Comps;
-players are reached through the header search. The Performance and Trending
+`/` redirects to `/ask`, the homepage. The navigation has Ask, Comps and
+**Following**. Use the header search to open player profiles. Open Following to
+search for players, visit a profile, or remove a player. You can also follow
+from Ask reports, profiles, Compare, and either the center or the selected
+match in Comp Orbit. The Performance and Trending
 pages are retired: `/performance`, `/what-changed` and `/visualize` redirect to
 `/ask` (keeping the query string), where a "This week" strip summarizes the same
 data. The verified-publication mode also supports direct links to its Performance view.
 `/similarity-map` redirects to `/comps`.
 
-Every page shares a footer (independence note, where chats are saved, and links
-to the methodology and source) and the same metadata: description, icons and
+Every page has a collapsed **Sources, coverage & privacy** row. Expand it to
+check data freshness, read the independence and chat storage notes, or open
+the methodology and source links. Pages share a description, icons and
 link-preview tags. Set `PUBLIC_BASE_URL` so preview URLs are absolute HTTPS links.
 Browser navigations to a missing or malformed page get an HTML "Page not found"
 page; unexpected failures get "Something went wrong". API paths and non-browser
@@ -62,6 +66,7 @@ and HSTS are left to the deployment edge. `HEAD` works on pages but not on `/api
 - `/api/agent/ask/stream`
 - `/api/agent/history` (local-only history, empty unless enabled)
 - `/api/health`
+- `/api/following` (private [watchlist](ask-accounts.md#following) for a verified account)
 
 The retired `/api/leaderboard`, `/api/trends`, `/api/analysis/latest`, and
 `/api/recommendations` endpoints return 404. Clients should use the retained
@@ -76,8 +81,9 @@ snapshots with an expiration remain readable only when they outlive the release'
 freshness boundary. A durable table does not certify current-season completeness
 or make an expired release eligible.
 
-The service reads only from gold, agent, and metadata datasets. It is public
-read-only for v1 and does not include auth.
+The stats service reads from gold, agent, and metadata datasets. Guest stats access
+is read-only. The optional [Ask account service](ask-accounts.md) stores a signed-in
+user’s Saved library, followed players and internal model usage in Firestore.
 
 `/api/health` reports stats, injuries, and similarity independently from
 `nba_metadata.pipeline_run_log`. Each asset includes its last successful
@@ -755,8 +761,9 @@ Relative calendar windows honor a supplied as-of date. Partial
 month/week phrasing and competing windows require clarification. Future ranges
 remain invalid. No date request falls back to another season.
 
-The UI title is **Performance over time**, with **Game-by-game** or **Monthly
-average** below it. Points use only recorded game dates or months with appearances;
+The [interactive report](ask-workspace.md#interactive-report-controls)
+opens its chart above the takeaways. **Performance over time** shows
+**Game-by-game** or **Monthly average** below it. Points use only recorded game dates or months with appearances;
 no off-day zeroes are inserted. Missing metric components still withhold the trend.
 Date/sample tooltips preserve full dates, while axis labels are thinned to avoid
 crowding. Phone overview charts fit their container and hide dense value labels;

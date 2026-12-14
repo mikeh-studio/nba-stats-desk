@@ -331,6 +331,16 @@ def resolve_followup(
         raise SemanticError(
             "invalid_scope", "Select a canonical round within Playoffs scope"
         )
+    from app.agent.performance_overview import REPORT_BASELINE, wants_overview
+
+    prior_baseline = scope.get("report_baseline")
+    if continues_analysis and prior_baseline in ("season", "prior-year"):
+        resolved = re.sub(
+            r"\busing (?:the )?same baseline\b",
+            f"using {prior_baseline} baseline",
+            resolved,
+            flags=re.I,
+        )
     inherited_round = False
     if (
         continues_analysis
@@ -347,7 +357,8 @@ def resolve_followup(
     inherited: dict[str, Any] = {}
     changes_dates = re.search(
         r"\b(?:20\d{2}|last|past|previous|prior|this (?:season|month|week|year)|current season|recently|lately|today|yesterday|since|before|after|from|as.of|January|February|March|April|May|June|July|August|September|October|November|December)\b",
-        question,
+        # "Prior-year" describes the reference, not a new primary window.
+        REPORT_BASELINE.sub("", question),
         re.I,
     )
     if not changes_dates:
@@ -370,8 +381,6 @@ def resolve_followup(
             and scope.get("season")
             and end
         ):
-            from app.agent.performance_overview import wants_overview
-
             if wants_overview(resolved):
                 resolved += f" {scope['season']} as of {end}"
         elif continues_analysis and (
@@ -433,6 +442,7 @@ def resolve_followup(
     if (
         re.search(r"\bplaymaking\b", question, re.I)
         and "ast" in context.get("metrics", [])
+        and (continues_analysis or not wants_overview(question))
         and not re.search(r"\b(?:turnovers?|ratio|total|potential)\b", question, re.I)
     ):
         resolved += ". Use assists per game as the playmaking measure."

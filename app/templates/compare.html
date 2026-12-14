@@ -58,14 +58,7 @@
                   <h3><a href="/players/{{ player_a_detail.player.player_id }}">{{ player_a_detail.player.player_name }}</a></h3>
                 </div>
               </div>
-              <button
-                class="track-button secondary"
-                type="button"
-                data-track-button
-                data-player-id="{{ player_a_detail.player.player_id }}"
-              >
-                Track player
-              </button>
+              <player-follow data-id="{{ player_a_detail.player.player_id }}" data-name="{{ player_a_detail.player.player_name or '' }}"></player-follow>
             </div>
             <div class="chip-row">
               {% if player_a_detail.player.team_abbr %}
@@ -175,14 +168,7 @@
                       <p class="meta">{{ side.latest_team_abbr or "NBA" }} · {{ side.window_label }}</p>
                     </div>
                   </div>
-                  <button
-                    class="track-button secondary"
-                    type="button"
-                    data-track-button
-                    data-player-id="{{ side.player_id }}"
-                  >
-                    Track player
-                  </button>
+                  <player-follow data-id="{{ side.player_id }}" data-name="{{ side.player_name or '' }}"></player-follow>
                 </div>
                 <div class="chip-row">
                   <span class="chip">State {{ side.state }}</span>

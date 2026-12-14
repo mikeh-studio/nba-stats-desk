@@ -67,7 +67,11 @@ def test_footer_states_independence_privacy_and_links(client) -> None:
     footer = html.split('<footer class="site-footer">', 1)[1].split("</footer>", 1)[0]
 
     assert "not affiliated with or endorsed by the NBA" in footer
-    assert "Ask chats are saved in this browser" in footer
+    assert '<details class="publication-health" data-publication-health>' in footer
+    assert "<summary>Sources, coverage &amp; privacy</summary>" in footer
+    assert "Guest chats and followed players are saved in this browser" in footer
+    assert "save questions, chats and followed players to your account" in footer
+    assert footer.strip().endswith("</details>")
     assert 'href="/similarity-methodology"' in footer
     assert "https://github.com/mikeh-studio/nba-stats-desk" in footer
 

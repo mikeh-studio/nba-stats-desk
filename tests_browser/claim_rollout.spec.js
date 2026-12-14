@@ -233,7 +233,7 @@ test("log mode retains invalid drawer interaction, game selection and close", as
   await page
     .locator('#rollout-drawer [data-metric-distribution="pts"]')
     .click();
-  const dialog = page.locator("dialog");
+  const dialog = page.getByRole("dialog", {name: "Points · Avery"});
   await expect(dialog).toBeVisible();
   await expect
     .poll(() => dialog.evaluate((d) => d.uiClaimReport.status))

@@ -3,6 +3,7 @@ numpy>=1.26,<3
 scikit-learn>=1.5,<2
 nba_api>=1.5,<2
 google-cloud-storage>=2.16,<3
+firebase-admin>=6.9,<7
 google-cloud-bigquery>=3.25,<4
 python-dotenv>=1.0,<2
 PyYAML>=6,<7

@@ -62,7 +62,7 @@ class FrozenWarehouse:
 
 
 def frozen_repository(settings, source, variant):
-    from app.repository import BigQueryWarehouseRepository
+    from app.repository import BigQueryWarehouseRepository, build_player_initials
 
     warehouse = FrozenWarehouse(source, variant)
     rich = variant == "rich_league"
@@ -134,6 +134,10 @@ def frozen_repository(settings, source, variant):
                 p for p in players.values() if query.lower() in p["player_name"].lower()
             ][:limit]
 
+        def get_player_bio(self, player_id):
+            # No biographies are part of the synthetic player records.
+            return None
+
         def get_player_detail(self, player_id):
             rows = [r for r in repository_rows if r["player_id"] == player_id]
             if not rows:
@@ -143,11 +147,19 @@ def frozen_repository(settings, source, variant):
                 neighbors[0]["similarity_score"] = 2
             if variant == "missing_similarity":
                 neighbors = []
+            row = rows[-1 if rich else 0]
+            player = {
+                k: row[k] for k in ("player_id", "player_name", "season", "team_abbr")
+            }
+            player["player_initials"] = build_player_initials(player["player_name"])
             return {
-                "player": {
-                    k: rows[-1 if rich else 0][k]
-                    for k in ("player_id", "player_name", "season", "team_abbr")
-                },
+                "player": player,
+                # The offline player fragment also renders these optional panels.
+                "trend": {"delta": None},
+                "archetype": {},
+                "similarity_model_evaluation": {},
+                "availability_state": "limited",
+                "availability_reason": f"Offline fixture with data through {latest_season}",
                 "similar_players": neighbors,
                 "panel_states": {"similarity": "fresh" if neighbors else "unavailable"},
                 "game_log": {"games": rows},
