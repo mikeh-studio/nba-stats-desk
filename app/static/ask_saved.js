@@ -347,6 +347,8 @@ export function createSavedView(account, onVisibility) {
             notice("Your session changed. Sign in and save again.", true);
           } else if (error.status === 422 && error.detail === "Your library holds up to 100 items.") {
             notice("Saved holds up to 100 items. Remove an item to make room.");
+          } else if (error.status === 422) {
+            notice("This item can’t be saved because its format or size isn’t supported.");
           } else {
             notice(error.status === 413 ? "This item is too large to save." : "Couldn’t save this item. Try again.");
           }

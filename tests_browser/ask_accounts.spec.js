@@ -7,7 +7,7 @@ const fixtureConfig = {
   apiKey: "fixture", authDomain: "fixture.firebaseapp.com", projectId: "fixture", appId: "fixture",
 };
 
-async function mockAccounts(context) {
+async function mockAccounts(context, beforeAnswer) {
   let uid = null;
   const owned = new Map();
   const calls = {saves: [], asks: [], logouts: [], history: 0};
@@ -113,6 +113,7 @@ async function mockAccounts(context) {
     expect(request.headers()["x-requested-with"]).toBe("NBA Stats Desk");
     const body = request.postDataJSON();
     calls.asks.push(body);
+    if (beforeAnswer) await beforeAnswer(body);
     const payload = {
       status: "ok",
       request_id: `fixture-${calls.asks.length}`,
@@ -511,4 +512,66 @@ test("returning during a failed logout rechecks the owner and restores the works
   await rechecked;
   await expect(page.getByText("Answer to Rotation before logout")).toBeVisible();
   await expect(page.locator("[data-agent-question]")).toBeEnabled();
+});
+
+test("same owner broadcast preserves unsaved answers and an active stream", async ({page, context}) => {
+  let release;
+  const paused = new Promise(resolve => { release = resolve; });
+  const {signInElsewhere, calls} = await mockAccounts(context, body =>
+    body.question === "Still streaming" ? paused : undefined);
+  signInElsewhere();
+  await page.goto("/ask");
+  await ask(page, "Unsaved opener");
+  await page.locator("[data-agent-new-chat]").click();
+  const started = page.waitForRequest("**/api/agent/ask/stream**");
+  await page.locator("[data-agent-question]").fill("Still streaming");
+  await page.locator("[data-agent-submit]").click();
+  await started;
+  try {
+    const rechecked = page.waitForResponse("**/api/account");
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("nba-stats-desk-account");
+      channel.postMessage("changed");
+      channel.close();
+    });
+    await rechecked;
+    await expect(page.locator(".ask-desk")).toBeVisible();
+    await expect(page.getByRole("tab", {name:"Unsaved opener"})).toBeVisible();
+    await expect(page.locator("[data-agent-submit]")).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Answer to Still streaming")).toBeVisible();
+  expect(calls.asks).toHaveLength(2);
+  await page.getByRole("tab", {name:"Unsaved opener"}).click();
+  await expect(page.getByText("Answer to Unsaved opener")).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Unsaved opener");
+});
+
+test("guest chats survive failed account checks, recovery and reload", async ({page, context}) => {
+  await mockAccounts(context);
+  await page.route("**/api/account", route => route.fulfill({status:503, json:{}}));
+  await page.goto("/ask");
+  await ask(page, "Guest opener");
+  await page.locator("[data-agent-new-chat]").click();
+  await ask(page, "Guest follow-up");
+  await page.unroute("**/api/account");
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(page.locator("[data-ask-account]")).toBeVisible();
+  await expect(page.getByText("Answer to Guest follow-up")).toBeVisible();
+  await expect(page.locator("[data-save-question]")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Answer to Guest follow-up")).toBeVisible();
+  await page.getByRole("tab", {name:/Guest opener/}).click();
+  await expect(page.getByText("Answer to Guest opener")).toBeVisible();
+});
+
+test("invalid Saved snapshots explain the validation failure", async ({page, context}) => {
+  const {signInElsewhere} = await mockAccounts(context);
+  signInElsewhere();
+  await page.route("**/api/saved", route => route.fulfill({status:422, json:{detail:[]}}));
+  await page.goto("/ask");
+  await ask(page, "Invalid snapshot");
+  await page.locator("[data-save-question]").click();
+  await expect(page.locator("[data-saved-notice]")).toContainText("format or size");
 });

@@ -139,7 +139,9 @@ async function saveForAccount(id, turn = null) {
 }
 
 function renderSaveQuestion(article, conversationId, turn) {
-  if (!article || !account?.isEnabled() || !canSaveQuestion(turn) ||
+  if (!article || !turn) return;
+  article.dataset.historyRequestId = turn.request_id;
+  if (!account?.isEnabled() || !canSaveQuestion(turn) ||
       article.querySelector("[data-save-question]")) return;
   const button = document.createElement("button");
   button.type = "button";
@@ -1837,7 +1839,6 @@ function appendRestoredTurn(turn, isLatest, preceding) {
   const article = document.createElement("article");
   article.className = "agent-turn";
   article.tabIndex = 0;
-  article.dataset.historyRequestId = turn.request_id;
   article.innerHTML = `
     <div class="agent-turn-question">${escHtml(turn.question)}</div>
     <div data-agent-profile></div>
@@ -2211,7 +2212,7 @@ function handleStreamEvent(eventName, payload, state) {
         input.value = "";
       }
       renderPayload(payload.payload || {}, true);
-      if (account?.isEnabled()) {
+      if (account) {
         renderSaveQuestion(runtimeFor().currentAnswerEl?.closest(".agent-turn"), state.conversationId, turn);
       }
       if (statusEl) statusEl.textContent = "Answered";
@@ -2711,6 +2712,17 @@ async function initAgentPage() {
       if (preserve) {
         historyGeneration += 1;
         renderTabs();
+        // Restore Save on answers completed while accounts were unavailable
+        // without rebuilding the thread or interrupting a pending question.
+        const chat = historyState.conversations.find(c => c.id === activeConversationId);
+        for (const article of document.querySelectorAll(".agent-turn[data-history-request-id]")) {
+          if (!account.isEnabled()) {
+            article.querySelector("[data-save-question]")?.remove();
+            continue;
+          }
+          const turn = chat?.turns.find(t => t.request_id === article.dataset.historyRequestId);
+          renderSaveQuestion(article, activeConversationId, turn);
+        }
       }
       updateHistoryScope();
     });

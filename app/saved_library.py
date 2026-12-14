@@ -61,10 +61,11 @@ class SavedTurn(InputModel):
     @field_validator("answer")
     @classmethod
     def require_plain_answer(cls, value: str) -> str:
-        # Reports sometimes contain entire HTML tables. Import their visible
-        # text, including ordinary comparisons such as "FG% < 45%", only.
-        if re.search(
-            r"<(?:/?[A-Za-z]|!DOCTYPE\s)[^<>]*>",
+        # Saved renders answers as text. Preserve literal angle brackets and
+        # Markdown, but keep full report documents and HTML tables out.
+        value = re.sub(r"<br\s*/?>", "\n", value, flags=re.IGNORECASE).strip()
+        if not value or re.search(
+            r"<(?:!DOCTYPE\s|/?(?:html|head|body|table|thead|tbody|tfoot|tr|th|td|script|style)(?=[\s/>]))",
             value,
             re.IGNORECASE,
         ):
