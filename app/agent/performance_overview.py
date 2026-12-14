@@ -208,6 +208,9 @@ def wants_overview(question):
     )
 
 
+REPORT_BASELINE = re.compile(r"\busing (season|prior-year) baseline\b", re.I)
+
+
 def overview_scope(
     question, selected_season, today=None, *, comparison=None, playoff_round=None
 ):
@@ -216,6 +219,17 @@ def overview_scope(
     extracted = extract_game_filters(question)
     question = extracted.cleaned_question
     comparison = comparison if comparison is not None else comparison_intent(question)
+    # Report controls deliberately use a narrow, replayable clause. Resolve
+    # season boundaries here, before source selection and coverage checks.
+    baseline = REPORT_BASELINE.search(question)
+    if baseline:
+        if (
+            comparison.get("baseline_period")
+            or playoff_round
+            or REPORT_BASELINE.search(question, baseline.end())
+        ):
+            raise OverviewClarification("window_baseline", WINDOW_MESSAGE)
+        question = question[: baseline.start()] + question[baseline.end() :]
     question = peer_question(question)
     question = question.replace("–", "-")
     if ABSENCE_CUES.search(absence_cue_text(question)):
@@ -440,6 +454,32 @@ def overview_scope(
                 else (start, end)
             )
         previous_phases = comparison.get("baseline_phases") or list(phases)
+    if baseline:
+        anchor = next(
+            (s for s in SEASONS if season_bounds(s)[0] <= end <= season_bounds(s)[1]),
+            None,
+        )
+        if not anchor or start < season_bounds(anchor)[0] or first:
+            raise SemanticError(
+                "unsupported_scope",
+                "Choose a period within a single season for this baseline.",
+            )
+        prior_year = baseline[1].lower() == "prior-year"
+        if prior_year and anchor == SEASONS[-1]:
+            raise SemanticError(
+                "unsupported_coverage",
+                "The prior season is outside available coverage.",
+            )
+        reference = SEASONS[SEASONS.index(anchor) + int(prior_year)]
+        previous_start, previous_end = season_bounds(reference)
+        previous_end = min(previous_end, today)
+        previous_phases = list(phases)
+        comparison = {
+            **comparison,
+            "baseline_period": "prior_season" if prior_year else "same_season",
+            "baseline_season": reference,
+            "baseline_phases": previous_phases,
+        }
     comparison_label = (
         f"{PLAYOFF_ROUND_LABELS[baseline_playoff_round]} from {previous_start} through {previous_end}"
         if baseline_playoff_round
@@ -465,6 +505,7 @@ def overview_scope(
             else {}
         ),
         comparison_intent=comparison,
+        **({"report_baseline": baseline[1].lower()} if baseline else {}),
         recent_appearances=recent_count,
         first_appearances=2 if first else None,
         start=start,
@@ -630,8 +671,37 @@ def recent_comparison(rows, start, end, contract):
     }
 
 
+def _report_trends(extra, buckets, grain, contract):
+    """Add report-only series without changing the chart planner's candidates."""
+    for item in extra:
+        key = item["key"]
+        if key not in ("min", "ts_pct") or item["missing_component_games"]:
+            continue
+        metric = contract.metric(key)
+        points = []
+        for bucket, rows in sorted(buckets.items()):
+            summary = aggregate(
+                rows, metric, "ratio" if metric.denominator else "average"
+            )
+            if summary["value"] is None:
+                # A zero shooting denominator isn't 0% or a continuous trend.
+                break
+            points.append(
+                {
+                    "x": bucket,
+                    "y": summary["value"] * (100 if metric.unit == "ratio" else 1),
+                    "meta": f"{bucket} · {len(rows)} games",
+                }
+            )
+        else:
+            if points:
+                item["trend"] = {"grain": grain, "points": points}
+
+
 @timed("overview")
-def build_overview(question, evidence, players, scope, selected=None):
+def build_overview(
+    question, evidence, players, scope, selected=None, *, interactive=True
+):
     evidence.validate()
     candidates = resolve_overview_player(question, players, evidence.rows, selected)
     from app.agent.name_matching import match_name_question
@@ -729,15 +799,16 @@ def build_overview(question, evidence, players, scope, selected=None):
             )
             scope["start"] = date.fromisoformat(str(chosen[0]["game_date"]))
             scope["end"] = date.fromisoformat(str(chosen[-1]["game_date"]))
-            scope["previous_end"] = scope["start"] - timedelta(days=1)
-            scope["previous_start"] = (
-                date.fromisoformat(str(baseline[0]["game_date"]))
-                if baseline
-                else scope["previous_end"]
-            )
-            scope["comparison_label"] = (
-                "Prior recorded appearances in the same season and phases"
-            )
+            if not scope.get("report_baseline"):
+                scope["previous_end"] = scope["start"] - timedelta(days=1)
+                scope["previous_start"] = (
+                    date.fromisoformat(str(baseline[0]["game_date"]))
+                    if baseline
+                    else scope["previous_end"]
+                )
+                scope["comparison_label"] = (
+                    "Prior recorded appearances in the same season and phases"
+                )
             scope["chart_grain"] = "daily"
     start, end = scope["start"], scope["end"]
 
@@ -822,6 +893,10 @@ def build_overview(question, evidence, players, scope, selected=None):
     grouped = defaultdict(list)
     for row in current:
         grouped[row["player_id"]].append(row)
+    buckets = defaultdict(list)
+    for row in own:
+        bucket = str(row["game_date"])
+        buckets[bucket if grain == "daily" else bucket[:7]].append(row)
     for key, label in METRICS:
         metric = contract.metric(key)
         value = aggregate(own, metric, "average")
@@ -835,11 +910,6 @@ def build_overview(question, evidence, players, scope, selected=None):
             and not baseline["missing_component_games"]
             else None
         )
-        buckets = defaultdict(list)
-        for row in own:
-            buckets[
-                str(row["game_date"]) if grain == "daily" else str(row["game_date"])[:7]
-            ].append(row)
         points = []
         for bucket, rows in sorted(buckets.items()):
             stats = aggregate(rows, metric, "average")
@@ -882,6 +952,8 @@ def build_overview(question, evidence, players, scope, selected=None):
         else " + ".join(scope["phases"])
     )
     extra = context_metrics(own, prior, baseline_covered=baseline_covered)
+    if interactive:
+        _report_trends(extra, buckets, grain, contract)
     from app.agent.overview_percentiles import add_percentiles
 
     overview_cohort_complete = evidence.cohort_complete and current_cohort_complete
@@ -1091,6 +1163,20 @@ def build_overview(question, evidence, players, scope, selected=None):
             "metrics": metrics + extra,
             **({"recent_comparison": recent} if recent else {}),
             "game_ids": [r["game_id"] for r in own],
+            "report_games": [
+                {
+                    "date": str(row["game_date"]),
+                    "opponent": row.get("opponent_abbr"),
+                    **{
+                        key: row.get(key)
+                        for key in ("pts", "reb", "ast", "stl", "blk", "min")
+                    },
+                }
+                for row in sorted(
+                    own if interactive else [],
+                    key=lambda r: (str(r["game_date"]), r["game_id"]),
+                )
+            ],
             "player_id": player["player_id"],
             "source": evidence.source,
             "data_through": str(max(evidence.data_through.values())),

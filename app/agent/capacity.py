@@ -19,12 +19,15 @@ class CapacityExceeded(RuntimeError):
         super().__init__(code)
 
 
+ConversationKey = str | tuple[str, str]
+
+
 class Admission:
     def __init__(self) -> None:
         self._lock = Lock()
-        self._active: set[tuple[str, str]] = set()
+        self._active: set[tuple[str, ConversationKey]] = set()
 
-    def acquire(self, season: str, conversation: str, limit: int) -> Lease:
+    def acquire(self, season: str, conversation: ConversationKey, limit: int) -> Lease:
         if type(limit) is not int or limit <= 0:
             raise ValueError("Admission limit must be a positive integer")
         key = (season, conversation)
@@ -40,7 +43,7 @@ class Admission:
 @dataclass
 class Lease:
     admission: Admission
-    key: tuple[str, str]
+    key: tuple[str, ConversationKey]
     active: int
     limit: int
     released: bool = False

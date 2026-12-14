@@ -1298,3 +1298,165 @@ def test_absence_overview_never_drops_filter_or_asks_for_player(
 
 # Public orchestration tests use authored plans through the provider contract.
 pytestmark = pytest.mark.usefixtures("scripted_intelligence")
+
+
+@pytest.mark.parametrize(("mode", "average"), [("season", 20), ("prior-year", 10)])
+def test_report_baseline_is_independent_of_recent_appearances(evidence, mode, average):
+    q = f"Player 1 performance last 5 games in 2025-26 regular season using {mode} baseline"
+    period = overview_scope(q, "2025-26", date(2026, 9, 1))
+    report = build_overview(q, evidence, source_players(evidence), period)[
+        "semantic_evidence"
+    ]
+    assert len(report["report_games"]) == 5
+    assert report["scope"]["previous_phases"] == ["Regular Season"]
+    assert report["metrics"][0]["previous"]["value"] == average
+    assert report["metrics"][0]["display_change"] == 20 - average
+    assert "trend" not in next(m for m in report["metrics"] if m["key"] == "ts_pct")
+
+
+def test_report_monthly_shooting_uses_pooled_attempts_and_withholds_partial_series(
+    evidence,
+):
+    games = [
+        r
+        for r in evidence.rows
+        if r["player_id"] == 1
+        and r["season"] == "2025-26"
+        and r["season_type"] == "Regular Season"
+    ]
+    for i, row in enumerate(games):
+        row.update(pts=2 if i == 0 else 0, fga=i + 1, min=20 + i)
+    q = "Player 1 performance in the 2025-26 regular season"
+    period = overview_scope(q, "2025-26", date(2026, 9, 1))
+
+    def results():
+        ev = build_overview(q, evidence, source_players(evidence), period)[
+            "semantic_evidence"
+        ]
+        return {m["key"]: m for m in ev["metrics"]}
+
+    metrics = results()
+    assert metrics["ts_pct"]["trend"]["points"][0]["y"] == pytest.approx(100 / 15)
+    assert metrics["min"]["trend"]["points"][0]["y"] == 22
+    games[0]["fga"] = None
+    assert "trend" not in results()["ts_pct"]
+
+
+def test_report_baseline_rejects_cross_season_and_pre_archive_windows():
+    for window in (
+        "from 2024-02-02 through 2025-05-05",
+        "in the 2023-24 regular season",
+    ):
+        with pytest.raises(SemanticError):
+            overview_scope(
+                f"Player 1 performance {window} using prior-year baseline", "2025-26"
+            )
+
+
+def test_playmaking_report_update_stays_an_overview(evidence):
+    for row in evidence.rows:
+        if row["player_id"] == 1:
+            row["player_name"] = "Taylor Example"
+    agent = SemanticAsk(
+        SimpleNamespace(season="2025-26", agent_conversation_max_turns=6),
+        SimpleNamespace(load=lambda seasons: ({"capture": {}}, evidence)),
+        InMemoryConversationStore(),
+    )
+    for window in (
+        "in the 2025-26 regular season",
+        "in the last 5 games of the 2025-26 regular season as of 2025-11-06 using season baseline",
+        "from 2025-11-01 through 2025-11-05 in the regular season",
+    ):
+        result = agent.answer(
+            f"How did Taylor Example perform in playmaking {window}?",
+            client=None,
+            model="test",
+            conversation_id="playmaking",
+        )
+        assert result["status"] == "ok", result["answer"]
+        assert result["semantic_evidence"]["presentation"]["profile"] == "playmaking"
+
+
+def test_fallback_report_baseline_uses_available_season(evidence):
+    agent = SemanticAsk(
+        SimpleNamespace(season="2026-27", agent_conversation_max_turns=6),
+        SimpleNamespace(load=lambda seasons: ({"capture": {}}, evidence)),
+    )
+    result = agent.answer(
+        "How did Player 1 perform using season baseline?", client=None, model="test"
+    )
+    assert result["status"] == "ok", result["answer"]
+    assert result["season_fallback"]["used"] == "2025-26"
+    scope = result["semantic_evidence"]["scope"]
+    assert scope["comparison_intent"]["baseline_season"] == "2025-26"
+    assert scope["previous_start"] == "2025-07-01"
+
+
+def test_baseline_only_followup_keeps_dates_and_replays_the_reference(evidence):
+    agent = SemanticAsk(
+        SimpleNamespace(season="2026-27", agent_conversation_max_turns=6),
+        SimpleNamespace(load=lambda seasons: ({"capture": {}}, evidence)),
+        InMemoryConversationStore(),
+    )
+    for question, baseline in [
+        (
+            "How did Player 1 perform from 2025-11-01 through 2025-11-05 in the regular season?",
+            None,
+        ),
+        ("How did he perform using prior-year baseline?", "prior-year"),
+        ("How did he perform using the same baseline?", "prior-year"),
+        ("How did he perform using season baseline?", "season"),
+    ]:
+        result = agent.answer(
+            question, client=None, model="test", conversation_id="switch-baseline"
+        )
+        assert result["status"] == "ok", result["answer"]
+        ev = result["semantic_evidence"]
+        assert ev["scope"]["start"] == "2025-11-01"
+        assert ev["scope"]["end"] == "2025-11-05"
+        assert ev["scope"].get("report_baseline") == baseline
+        assert ev["metrics"][0]["value"] == 20
+        if baseline:
+            assert ev["metrics"][0]["previous"]["value"] == (
+                10 if baseline == "prior-year" else 20
+            )
+
+
+def test_browser_recovery_revalidates_report_baseline(evidence):
+    from app.main import AgentAskRequest, _restore_agent_context
+    from tests.test_semantic_migration import settings
+
+    store = InMemoryConversationStore()
+    config = settings("2026-27")
+    prior = {
+        "question": "Player 1 performance using prior-year baseline",
+        "players": [{"player_id": 1, "player_name": "Player 1"}],
+        "scope": {
+            "start": "2025-11-01",
+            "end": "2025-11-05",
+            "report_baseline": "prior-year",
+            "phases": ["Regular Season"],
+        },
+    }
+    body = dict(
+        question="How did he perform using the same baseline?",
+        conversation_id="recovered",
+        previous_context=prior,
+    )
+    request = AgentAskRequest.model_validate(body)
+    _restore_agent_context(request, config, "recovered", store)
+    agent = SemanticAsk(
+        config,
+        SimpleNamespace(load=lambda seasons: ({"capture": {}}, evidence)),
+        store,
+    )
+    report = agent.answer(
+        request.question, client=None, model="test", conversation_id="recovered"
+    )
+    assert report["status"] == "ok", report["answer"]
+    ev = report["semantic_evidence"]
+    assert ev["scope"]["previous_start"] == "2024-07-01"
+    assert ev["metrics"][0]["previous"]["value"] == 10
+    prior["scope"]["report_baseline"] = "invalid"
+    with pytest.raises(ValueError, match="report_baseline"):
+        AgentAskRequest.model_validate(body)

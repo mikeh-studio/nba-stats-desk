@@ -17,7 +17,7 @@ executes them using governed calculations and read-only data access.
 
 | Experience | What it does |
 | --- | --- |
-| **Ask** (`/ask`, the homepage) | Resolves players and dates, gathers evidence through bounded tools, and presents answers with comparison context and charts. A "This week" strip highlights players trending up over their last four games and the biggest weekly role change. See the [Ask contract](docs/ask-workspace.md). |
+| **Ask** (`/ask`, the homepage) | Resolves players and dates, gathers evidence through bounded tools, and presents [interactive reports](docs/ask-workspace.md#interactive-report-controls) with date controls, comparison baselines and inspectable game logs. A "This week" strip highlights players trending up over their last four games and the biggest weekly role change. See the [Ask contract](docs/ask-workspace.md). |
 | **Players** (`/players/{id}`) | Open player profiles with trends, game logs, archetypes, percentiles, and [research breakdowns](docs/pages.md#players-and-research-breakdowns) from the header search. |
 | **Compare** (`/compare`) | Compare players across supported metrics and time windows. |
 | **Comps** (`/comps`) | See who plays like whom: Comp Orbit centers a player among their closest style comps with lenses and "why they match" breakdowns; League Galaxy maps the season with labeled axes, group halos and weekly movement. The style model updates weekly. See [profile similarity](docs/pages.md#statistical-profile-similarity). |
@@ -139,7 +139,8 @@ Installing any optional Python provider gives it normal process privileges; the
 [provider contract](docs/intelligence-contract.md) defines its interface, not a sandbox.
 
 The app supports Cloud Run deployment; this repository does not imply an active
-public deployment. Public serving is read-only and currently has no account system.
+public deployment. Guests can use Ask and browse the read-only stats surfaces.
+An optional [Google account and Saved library](docs/ask-accounts.md) lets users keep selected chats and questions.
 See the [public service guide](docs/pages.md#public-service) for deployment boundaries.
 
 ## Try it locally

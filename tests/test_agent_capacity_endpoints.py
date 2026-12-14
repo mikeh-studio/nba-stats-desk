@@ -32,6 +32,7 @@ class ASGIRequest:
         self.hold_send = None
         self.spec_version = "2.3"
         self.payload = None
+        self.request_headers = []
 
     async def run(self):
         body = json.dumps(
@@ -56,6 +57,7 @@ class ASGIRequest:
             "headers": [
                 (b"content-type", b"application/json"),
                 (b"host", b"localhost"),
+                *self.request_headers,
             ],
             "server": ("localhost", 80),
             "client": ("127.0.0.1", 50000),

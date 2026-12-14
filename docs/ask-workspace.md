@@ -4,6 +4,16 @@ Every tab opens on the latest supported season (currently 2026–27). There is n
 shared season selector; old page links with a season parameter redirect to the
 latest view. Explicit historical API requests remain supported.
 
+Ask labels chat tabs from the opening question and any resolved player profile.
+Hover over the tab for the full opening question. Choose **⋯ → Rename** to
+save a name in this browser, or save a blank name to restore the automatic label.
+**More…** searches loaded chats by custom name, question text, and player.
+The optional [Saved library](ask-accounts.md) keeps explicitly selected chats
+and questions under the signed-in Google account.
+Choose **Follow** on a report to add a player, or open
+[Following](ask-accounts.md#following) in the header to manage up to eight
+players. Browser and signed-in lists stay separate.
+
 Ask accepts historical seasons in the question, including “last season.” Without
 a stated year, “recent season” and “most recent NBA season” resolve to the latest
 NBA season whose regular-season opening date has passed on the request date.
@@ -376,12 +386,60 @@ Saved responses retain their original text; new requests use this presentation.
 
 Governed player overviews use the same evidence for the overall assessment,
 up to three visible Key Takeaways, eleven primary metrics (six or nine for focused
-profiles) and an adaptive performance chart. The server-written Overall sits
-above icon takeaway cards and the compact metrics table. The performance chart
-opens on demand and starts with the requested focus metric, or PTS for a
-general overview. PTS/REB/AST/STL/BLK controls switch the series. The table shows
-League % and change columns when verified values are available. Average cells
-carry metric samples and distribution controls explain the eligible cohort.
+profiles) and an adaptive performance chart. The report opens with the leading
+finding and up to four complete metrics. Full analysis expands the remaining
+server-written assessment. The chart starts open on the requested focus metric
+or points. Switch between available PTS, REB, AST, STL, BLK, MIN and TS% series
+without making another request. The reference line uses an eligible baseline
+or the period average, as labeled. The table shows League % and change columns
+when verified values are available. Average cells carry metric samples and
+distribution controls explain the eligible cohort.
+
+### Interactive report controls
+
+**Update report** submits a new question in the same conversation. The current
+answer remains available. Report controls use the existing Ask endpoint and
+publication checks. Guests can use them. Opening a Saved account snapshot
+reads its recorded text without requesting new evidence.
+
+- On an unfiltered single-player overview, choose the last 5, 10 or 15 recorded
+  appearances through the report end date, the season containing that date,
+  or an inclusive custom range. Recent windows stay in the named season and
+  phase. A short sample can contain fewer than the requested appearances.
+- For recent windows the default reference is the preceding appearances.
+  Custom dates default to the preceding equal number of calendar days. For
+  a single-season window, **Season average** includes the selected games and
+  **Previous season** uses the preceding season in the same phase. The
+  question records the selection as `using season baseline` or
+  `using prior-year baseline` so that it can be replayed. A verified release
+  limits the season reference to its eligible published dates. If a typed
+  question omits the phase, both the report and season reference use the
+  verified phase. Explicit phase requests still require matching coverage.
+  Both sets of recent appearances come from the verified window. Changes
+  still require enough complete observations in each sample.
+  A follow-up changing only the baseline keeps the original report dates.
+  Asking for the same baseline reuses a previous season or prior-year
+  selection, including when the browser restores the conversation.
+  The prior-year option is unavailable for pinned releases and the oldest
+  supported season. Changing the custom end date updates this option and
+  resets any unavailable selection to the default reference.
+  Full-season reports retain the standard phase-specific baseline.
+- **Compare player** opens a two-player report for the same dates and phase.
+  Both players use a shared season or date range. Individual last-N windows
+  can span different dates, so they are unavailable on a scorecard.
+- Round-specific, filtered, position-peer and other explicit comparison
+  requests that the controls cannot reproduce keep their existing follow-up
+  flow. For example, a playoff report comparing two specific seasons keeps
+  its requested reference instead of switching to a regular-season average.
+
+The game log and daily mark readouts use the scoped player rows. Hover, tap
+or focus a daily mark to inspect the box score. Monthly TS% pools attempts
+within each month. Missing inputs or a zero denominator suppress the affected
+series. A complete minutes or TS% trend remains available when gaps rule
+out all other charts. The optional scoring breakdown presents eligible changes in minutes,
+attempts, true shooting and points per 36. These are descriptive comparisons.
+The chart planner retains its original candidates. Minutes and true shooting
+are additional server-computed series for the interactive report.
 
 Focused publication reports appear above the standard metrics. The comparison
 period and evidence disclosures sit alongside the metrics they describe.
@@ -528,7 +586,7 @@ period's value and sample size as text.
 **Sources** on a publication answer or game log shows recorded provenance and
 links where available. A game report can show the accepted result identifier and
 publication-pinned matchup, raw box-score rows, and player game log. The
-header **Source & Coverage** panel shows publication status, asset coverage and
+footer **Sources, coverage & privacy** panel shows publication status, asset coverage and
 the current answer context. Material interpretation caveats stay with the relevant values.
 
 Teammate answers include group averages, absolute differences, and relative changes

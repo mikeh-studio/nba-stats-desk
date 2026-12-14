@@ -208,7 +208,7 @@ export function comparisonPresentation(payload) {
 export function comparisonAnswer(view) {
   const areas = view.areas
     .map(
-      (a) => `<section class="result-area" aria-labelledby="area-${a.key}"><div class="area-head"><img src="/static/icons/${a.icon}.svg" alt="" /><h3 id="area-${a.key}">${esc(a.title)}</h3></div><p class="area-text">${esc(a.text)}</p><table class="area-numbers"><caption class="sr-only">${esc(a.title)} numbers</caption><thead><tr><td></td>${view.tags.map((t) => `<th scope="col">${esc(t)}</th>`).join("")}</tr></thead><tbody>${a.rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th>${r.cells.map((c) => `<td class="${c.strong ? "is-leader" : c.muted ? "is-muted" : ""}">${esc(c.text)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`,
+      (a) => `<section class="result-area" aria-label="${esc(a.title)}"><div class="area-head"><img src="/static/icons/${a.icon}.svg" alt="" /><h3>${esc(a.title)}</h3></div><p class="area-text">${esc(a.text)}</p><table class="area-numbers"><caption class="sr-only">${esc(a.title)} numbers</caption><thead><tr><td></td>${view.tags.map((t) => `<th scope="col">${esc(t)}</th>`).join("")}</tr></thead><tbody>${a.rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th>${r.cells.map((c) => `<td class="${c.strong ? "is-leader" : c.muted ? "is-muted" : ""}">${esc(c.text)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`,
     )
     .join("");
   const takeaways = view.insights.length
@@ -288,7 +288,10 @@ function profileCard(profile, side) {
   const portrait = url
     ? `<a class="player-avatar ask-profile-avatar" href="${esc(url)}" aria-label="Open ${esc(name)}’s profile">${avatar}</a>`
     : `<div class="player-avatar" aria-hidden="true">${avatar}</div>`;
-  return `<article class="compare-card compare-card-${side}">${portrait}<div class="compare-card-copy"><h3>${esc(name)}</h3><p class="meta">${meta.map(esc).join(" · ")}</p></div>${url ? `<a href="${esc(url)}">Profile</a>` : ""}</article>`;
+  return `<article class="compare-card compare-card-${side}">${portrait}<div class="compare-card-copy"><h3>${esc(name)}</h3><p class="meta">${meta.map(esc).join(" · ")}</p><div class="profile-actions">
+    <player-follow data-id="${esc(player.player_id)}" data-name="${esc(player.player_name)}"></player-follow>
+    ${url ? `<a href="${esc(url)}">Profile</a>` : ""}
+  </div></div></article>`;
 }
 
 export function comparisonProfiles(view) {
