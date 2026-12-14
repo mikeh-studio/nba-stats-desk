@@ -1391,7 +1391,7 @@ class SemanticAsk:
             else None
         )
         if turn.overview and not turn.comparison:
-            turn.overview["comparison_intent"] = turn.requested_comparison
+            turn.requested_comparison = turn.overview["comparison_intent"]
         turn.seasons = (
             [turn.opponent_query.season]
             if turn.opponent_query
@@ -1583,6 +1583,28 @@ class SemanticAsk:
                         previous = turn.overview["previous_phases"]
                         turn.overview["comparison_label"] = (
                             f"{turn.publication.phase} from {turn.overview['previous_start']} through {turn.overview['previous_end']}"
+                        )
+                    if turn.overview.get("report_baseline") == "season":
+                        # An in-season report uses the same phase as the verified
+                        # window, including when the question omits the phase.
+                        if not explicit_phases:
+                            previous = list(turn.overview["phases"])
+                            turn.overview["previous_phases"] = previous
+                            turn.requested_comparison["baseline_phases"] = previous
+                        turn.overview.update(
+                            previous_start=turn.publication.first,
+                            previous_end=turn.publication.last,
+                            comparison_label=f"{turn.publication.phase} from {turn.publication.first} through {turn.publication.last}",
+                        )
+                    elif (
+                        turn.overview.get("recent_appearances")
+                        and not explicit_baseline
+                    ):
+                        # Both sets of appearances are selected from this bounded
+                        # pool. The nominal season can begin before publication.
+                        turn.overview.update(
+                            previous_start=turn.overview["start"],
+                            previous_end=turn.overview["end"],
                         )
                     has_baseline = turn.publication.first <= turn.overview[
                         "previous_start"
@@ -1831,10 +1853,10 @@ class SemanticAsk:
                 turn.overview = (
                     comparison_scope(turn.question, used)
                     if turn.comparison
-                    else overview_scope(
-                        turn.question, used, comparison=turn.requested_comparison
-                    )
+                    else overview_scope(turn.question, used)
                 )
+                if not turn.comparison:
+                    turn.requested_comparison = turn.overview["comparison_intent"]
                 turn.overview["seasons"] = turn.seasons
             if used != self.settings.season:
                 turn.notice = fallback_notice(self.settings.season, used)

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from threading import Event, Lock
 from typing import Any, Callable, Protocol
 
+from app.agent.account_usage import mark_transport_started
 from app.agent.execution import ExecutionFailure
 
 
@@ -262,10 +263,13 @@ def _runtime_http_guard(request):
         runtime.on_wire_attempt(
             {"model": permit.model, "max_output_tokens": permit.tokens}
         )
+    mark_transport_started(permit.model)
 
 
 class GuardedOpenAIClient:
     """Preserve the authority on SDK clones; SDK and application retries are off."""
+
+    meter_at_dispatch = True
 
     def __init__(self, client, policy):
         from openai import OpenAI

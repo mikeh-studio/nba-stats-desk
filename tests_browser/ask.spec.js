@@ -557,11 +557,10 @@ for (const width of [1280,390]) {
     expect((await table.boundingBox()).height).toBeLessThan(500);
     await expect(table.locator('tbody th abbr').first()).toHaveText('PTS');
     const chart=page.locator('[data-overview-chart]');
-    await expect(chart).not.toHaveAttribute('open','');
-    await chart.locator('summary').click();
+    await expect(chart).toHaveAttribute('open','');
     await expect(chart.locator('summary')).toContainText('Performance over time');
     await expect(page.locator('.chart-header')).toContainText('Game-by-game');
-    await expect(page.locator('[data-chart-key]')).toHaveCount(5);
+    await expect(page.locator('[data-chart-key]')).toHaveCount(7);
     await page.locator('[data-chart-key="reb"]').click();
     await expect(page.locator('.chart-header')).toContainText('REB · Game-by-game');
     const svg=page.locator('.overview-chart svg');
@@ -585,8 +584,7 @@ for (const width of [1280,390]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await page.reload();
     await expect(chart.locator('summary')).toContainText('Performance over time');
-    await expect(chart).not.toHaveAttribute('open','');
-    await chart.locator('summary').click();
+    await expect(chart).toHaveAttribute('open','');
     await expect(page.locator('.chart-header')).toBeVisible();
   });
 }
@@ -594,13 +592,13 @@ for (const width of [1280,390]) {
 test('dated week remains daily while a season remains monthly',async ({page})=>{
   await prepare(page,'baseline_points');
   await submit(page,'How did Avery Example perform week of 2025-04-14?');
-  await page.locator('[data-overview-chart] summary').click();
+  await expect(page.locator('[data-overview-chart]')).toHaveAttribute('open','');
   await expect(page.locator('.chart-header')).toContainText('Game-by-game');
   await expect(page.locator('[data-agent-charts] .agent-point').first()).toHaveAttribute('aria-label',/^2025-04-14/);
   await page.reload();
   await page.getByRole('button',{name:'New chat',exact:true}).click();
   await submit(page,'How did Avery Example perform in the 2024-25 regular season?');
-  await page.locator('[data-overview-chart] summary').click();
+  await expect(page.locator('[data-overview-chart]')).toHaveAttribute('open','');
   await expect(page.locator('.chart-header')).toContainText('Monthly average');
   await expect(page.locator('.overview-period-result')).toContainText(/2025-04 · 6 \/ 6 games/i);
   await expect(page.locator('.overview-chart svg')).toHaveCount(0);
@@ -671,8 +669,7 @@ for (const width of [1280,390]) {
     await submit(page,'How did Avery Example perform in April 2025?');
     let requests=0; page.on('request',r=>{if(r.method()==='POST' && r.url().includes('/api/agent/ask'))requests++;});
     const chart = page.locator('[data-overview-chart]').first();
-    await expect(chart).not.toHaveAttribute('open','');
-    await chart.locator('summary').click();
+    await expect(chart).toHaveAttribute('open','');
     await chart.locator('[data-chart-key="ast"]').click();
     const table=page.locator('table.compact-metrics').first(), height=(await table.boundingBox()).height;
     const trigger=page.getByRole('button',{name:/^PTS distribution:/}).first();
@@ -1123,3 +1120,218 @@ for (const width of [1280,768,390,320]) {
     await page.screenshot({path:testInfo.outputPath(`section-tooltip-${width}.png`)});
   });
 }
+
+test('renamed tabs persist, keep their original question, and can be found in history', async ({page}) => {
+  const scenario = await prepare(page, 'baseline_points');
+  const question = scenario.turns[0].question;
+  await submit(page, question);
+  const tab = page.getByRole('tab', {selected: true});
+  await expect(tab).toHaveAttribute('title', question);
+  const automatic = await tab.innerText();
+  expect(automatic.length).toBeLessThanOrEqual(26);
+  const rename = async name => {
+    await page.locator('.chat-tab.is-active summary').click();
+    await page.getByRole('button', {name: 'Rename', exact: true}).click();
+    await page.getByRole('textbox', {name: 'Tab name', exact: true}).fill(name);
+    await page.getByRole('button', {name: 'Save', exact: true}).click();
+  };
+  await rename('Scouting notes');
+  await page.reload();
+  await expect(tab).toHaveText('Scouting notes');
+  await expect(tab).toHaveAttribute('title', question);
+  await page.locator('[data-chat-more]').click();
+  await page.locator('[data-history-search]').fill('scouting');
+  const match = page.locator('[data-history-conversation-id]').filter({hasText: 'Scouting notes'});
+  await match.click();
+  await rename('');
+  await expect(tab).toHaveText(automatic);
+});
+
+for (const width of [1280, 390]) {
+  test(`interactive reports inspect games, rescope and compare at ${width}px`, async ({page}, testInfo) => {
+    await page.setViewportSize({width, height:900});
+    await prepare(page, 'baseline_points');
+    await submit(page, 'How did Avery Example perform from 2025-04-01 through 2025-04-30 in the regular season?');
+    const turn = page.locator('.agent-turn').last();
+    const settings = turn.getByRole('form', {name:'Report settings'});
+    await expect(settings).toBeVisible();
+    await expect(turn.locator('.report-stats dd')).toHaveCount(4);
+    await turn.locator('[data-chart-key="ast"]').click();
+    await turn.locator('.agent-point').first().focus();
+    await expect(turn.locator('[data-game-readout]')).toContainText('AST');
+    await turn.locator('.report-log summary').click();
+    await expect(turn.locator('.report-log tbody tr')).toHaveCount(6);
+    await turn.locator('.report-log summary').click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('interactive.png'), fullPage:true});
+    const update = async () => {
+      const previous = await page.locator('.agent-turn').count();
+      await settings.locator('[type=submit]').click();
+      await expect(page.locator('.agent-turn')).toHaveCount(previous+1);
+      await expect(page.locator('[data-agent-submit]')).toBeEnabled();
+      await expect(settings).toBeVisible();
+    };
+    await settings.locator('[name=period]').selectOption('5');
+    await settings.locator('[name=baseline]').selectOption('season');
+    await update();
+    await expect(turn.locator('.report-log tbody tr')).toHaveCount(5);
+    await expect(turn.locator('.metric-comparison').first()).toContainText('Jul 1, 2024');
+    await expect(turn.locator('.overview-chart')).toContainText('Baseline: 5.0');
+    await turn.locator('[data-chart-key="ts_pct"]').click();
+    await expect(turn.locator('.overview-chart')).toContainText('Baseline: 50.0%');
+    const point = turn.locator('.overview-chart .agent-point').first();
+    await expect(point).toHaveAttribute('aria-label', /TS%: [\d.]+%$/);
+    await expect(point.locator('.agent-bar-value')).toHaveText(/[\d.]+%$/);
+    await expect(point).toContainText(/TS%: [\d.]+%/);
+    const values = turn.locator('.overview-chart .agent-point .agent-bar-value');
+    expect(await values.evaluateAll(labels => labels.every(label => {
+      const bounds = label.getBoundingClientRect();
+      const chart = label.ownerSVGElement.getBoundingClientRect();
+      return bounds.left >= chart.left && bounds.right <= chart.right;
+    }))).toBe(true);
+    await turn.getByText('Scoring breakdown', {exact:true}).click();
+    await expect(turn.locator('.report-breakdown')).toContainText('PTS/36');
+    await turn.screenshot({path:testInfo.outputPath('baseline.png')});
+    await settings.getByRole('button',{name:'+ Compare player'}).click();
+    await settings.locator('[name=peer]').fill('Blair Sample');
+    await update();
+    await expect(turn.locator('.compare-cards')).toContainText('Blair Sample');
+    await turn.getByRole('button', {name:'Follow Avery Example'}).click();
+    await expect(turn.getByRole('button', {name:'Unfollow Avery Example'})).toHaveAttribute('aria-pressed','true');
+    await expect(turn.getByRole('button', {name:'Follow Blair Sample'})).toHaveAttribute('aria-pressed','false');
+    await expect(turn.locator('.compare-scope')).toContainText('Apr 11, 2025');
+    await settings.locator('[name=period]').selectOption('custom');
+    await settings.locator('[name=start]').fill('2025-04-13');
+    await update();
+    await expect(turn.locator('.compare-scope')).toContainText('Apr 13, 2025');
+    await expect(turn.locator('.h2h-table')).toBeVisible();
+    await turn.screenshot({path:testInfo.outputPath('comparison.png')});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.reload();
+    await expect(page.locator('.agent-turn')).toHaveCount(4);
+    await expect(turn.locator('.compare-scope')).toContainText('Apr 13, 2025');
+  });
+}
+
+test('a pooled overview compares both players without turning into a phase split', async ({page}) => {
+  await prepare(page, 'baseline_points');
+  await submit(page, 'How did Avery Example perform in April 2025?');
+  const turn = page.locator('.agent-turn').last();
+  const controls = turn.locator('.report-controls');
+  await controls.locator('[data-compare]').click();
+  await controls.locator('[name=peer]').fill('Blair Sample');
+  const stream = page.waitForResponse(r => r.url().includes('/api/agent/ask/stream'));
+  await controls.locator('[type=submit]').click();
+  const response = await stream;
+  expect(response.status()).toBe(200);
+  // The client may cancel its stream after the final event.
+  await expect(page.locator('[data-agent-submit]')).toBeEnabled({timeout:15000});
+  await expect(turn.locator('.compare-scope')).toContainText('Regular Season + Playoffs');
+  await expect(turn.locator('.compare-cards')).toContainText('Blair Sample');
+});
+
+test('custom report dates update the previous season option in both directions', async ({page}) => {
+  await prepare(page, 'baseline_points');
+  await submit(page, 'How did Avery Example perform in April 2025?');
+  const form = page.locator('.report-controls');
+  const baseline = form.locator('[name=baseline]');
+  const previous = baseline.locator('[value=prior-year]');
+  await form.locator('[name=period]').selectOption('custom');
+  await baseline.selectOption('prior-year');
+  await form.locator('[name=start]').fill('2024-04-01');
+  await form.locator('[name=end]').fill('2024-04-30');
+  await expect(previous).toHaveJSProperty('disabled', true);
+  await expect(previous).toHaveJSProperty('hidden', true);
+  await expect(baseline).toHaveValue('auto');
+  await form.locator('[name=end]').fill('2025-04-30');
+  await form.locator('[name=start]').fill('2025-04-01');
+  await expect(previous).toHaveJSProperty('disabled', false);
+  await expect(previous).toHaveJSProperty('hidden', false);
+  await baseline.selectOption('prior-year');
+  await expect(baseline).toHaveValue('prior-year');
+});
+
+test('restored report shows its context once and falls back from an unavailable baseline', async ({page}) => {
+  await prepare(page, 'baseline_points');
+  await submit(page, 'How did Avery Example perform in April 2025?');
+  await page.evaluate(() => {
+    const key = 'askChatHistory:v1';
+    const history = JSON.parse(localStorage.getItem(key));
+    const payload = history.conversations[0].turns[0].payload;
+    payload.publication_id = 'pub_0123456789abcdef';
+    const evidence = payload.semantic_evidence;
+    evidence.scope.report_baseline = 'prior-year';
+    evidence.summary_paragraphs = ['Recorded scope.'];
+    evidence.summary_context = 'Recorded scope.';
+    localStorage.setItem(key, JSON.stringify(history));
+  });
+  await page.reload();
+  await expect(page.locator('.overall-copy p')).toHaveText(['Recorded scope.']);
+  const baseline = page.locator('.report-controls [name=baseline]');
+  await expect(baseline).toHaveValue('auto');
+  await expect(baseline.locator('[value=prior-year]')).toHaveCount(0);
+});
+
+test('account changes clear the open metric drawer and follow-up details', async ({page}) => {
+  let user = {uid:'first', name:'First'};
+  await page.route('**/api/account', route => route.fulfill({json:{enabled:true, user}}));
+  await page.route('**/api/following', route => route.fulfill({json:{players:[]}}));
+  await prepare(page, 'baseline_points');
+  // Only the browser simulates account sessions. The fixture server runs as guest.
+  await page.route('**/api/agent/ask**', route => route.fallback({
+    headers: {...route.request().headers(), 'x-ask-account': '@guest'},
+  }));
+  await submit(page,'How did Avery Example perform in April 2025?');
+  const open = page.getByRole('button',{name:/^PTS distribution:/}).first();
+  const drawer = page.locator('.metric-drawer');
+  await open.click();
+  await expect(drawer).toContainText('Avery Example');
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})));
+  await expect(drawer).toBeHidden();
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+  await open.click();
+  await expect(drawer).toBeVisible();
+  user = null;
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('nba-stats-desk-account');
+    channel.postMessage('changed');
+    channel.close();
+  });
+  await expect(page.locator('[data-ask-account]')).toHaveText('Sign in');
+  await expect(drawer).toBeHidden();
+  await expect(page.locator('.metric-drawer *')).toHaveCount(0);
+  await expect(page.locator('[data-followup-context]')).toHaveText('');
+  await expect(page.locator('[data-followup-suggestions] button')).toHaveCount(0);
+});
+
+test('restored reports retain independent trends and avoid changing an explicit comparison', async ({page}) => {
+  await prepare(page, 'baseline_points');
+  await submit(page, 'How did Avery Example perform from 2025-04-01 through 2025-04-30 in the regular season?');
+  await page.evaluate(() => {
+    const key = 'askChatHistory:v1';
+    const history = JSON.parse(localStorage.getItem(key));
+    const payload = history.conversations[0].turns[0].payload;
+    payload.charts = [];
+    payload.semantic_evidence.scope.comparison_intent.baseline_period = 'prior_season';
+    localStorage.setItem(key, JSON.stringify(history));
+  });
+  await page.reload();
+  await expect(page.locator('[data-chart-key="min"]')).toBeVisible();
+  await expect(page.locator('.overview-chart .agent-point')).toHaveCount(6);
+  await expect(page.locator('[data-chart-key="pts"]')).toHaveCount(0);
+  await expect(page.locator('.report-controls')).toHaveCount(0);
+});
+
+test('typed baseline changes keep report dates and send the reference on recovery', async ({page}) => {
+  await prepare(page, 'baseline_points');
+  await submit(page, 'How did Avery Example perform from 2025-04-01 through 2025-04-15 in the regular season?');
+  await submit(page, 'How did he perform using season baseline?');
+  await expect(page.locator('.agent-turn').last().locator('[name=baseline]')).toHaveValue('season');
+  await page.reload();
+  const sent = page.waitForRequest('**/api/agent/ask/stream**');
+  await submit(page, 'How did he perform using the same baseline?');
+  expect((await sent).postDataJSON().previous_context.scope).toMatchObject({
+    report_baseline:'season', start:'2025-04-01', end:'2025-04-15',
+  });
+  await expect(page.locator('.agent-turn').last().locator('[name=baseline]')).toHaveValue('season');
+});

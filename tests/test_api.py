@@ -2198,6 +2198,7 @@ def test_player_page_smoke() -> None:
     response = client.get("/players/7/content")
 
     assert response.status_code == 200
+    assert '<player-follow data-id="7"' in response.text
     assert "Why This Player Matters" in response.text
     assert "Archetype" in response.text
     assert "<h2>Statistical Profile Similarity</h2>" in response.text
@@ -2262,6 +2263,8 @@ def test_compare_page_full_surface() -> None:
 
     assert response.status_code == 200
     assert "Comparison Surface" in response.text
+    assert '<player-follow data-id="7"' in response.text
+    assert '<player-follow data-id="9"' in response.text
     assert "Focus Scoring" in response.text
     assert "Mikal Bridges" in response.text
     assert "Limited comparison data." in response.text

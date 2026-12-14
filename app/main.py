@@ -39,8 +39,10 @@ from pydantic import BaseModel, Field, StrictInt, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import accounts
+from app.agent.account_usage import account_usage_scope
 from app.agent.capacity import CapacityExceeded, Delivery, admission
-from app.agent.conversation import get_conversation_store
+from app.agent.conversation import InMemoryConversationStore, get_conversation_store
 from app.agent.execution import ExecutionFailure
 from app.agent.followup import (
     analysis_context,
@@ -62,6 +64,7 @@ from app.config import (
     Settings,
     get_settings,
 )
+from app.following import MAX_PLAYERS
 from app.rate_limit import get_agent_rate_limiter
 from app.repository import (
     BigQueryWarehouseRepository,
@@ -110,7 +113,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261211-data-colors"
+STATIC_VERSION = "20261214-ask-session-sync"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -126,7 +129,7 @@ templates.env.globals["site_name"] = SITE_NAME
 templates.env.globals["site_description"] = SITE_DESCRIPTION
 templates.env.globals["repo_url"] = REPO_URL
 templates.env.globals["absolute_url"] = absolute_url
-TRACKING_CAP = 8
+TRACKING_CAP = MAX_PLAYERS
 HEALTH_CACHE_TTL_SECONDS = 60
 PERFORMANCE_CACHE_TTL_SECONDS = 900
 PERFORMANCE_STALE_TTL_SECONDS = 3600
@@ -191,6 +194,7 @@ class PriorStatFilter(BaseModel):
 
 
 class PriorScope(BaseModel):
+    report_baseline: Literal["season", "prior-year"] | None = None
     season: str | None = Field(default=None, max_length=7)
     start: date | None = None
     end: date | None = None
@@ -414,6 +418,7 @@ async def _lifespan(application: FastAPI):
 
 
 app = FastAPI(title="NBA Stats Desk Public API", version="1.0.0", lifespan=_lifespan)
+app.include_router(accounts.router)
 app.mount(
     "/static",
     CacheControlledStaticFiles(directory=str(BASE_DIR / "static")),
@@ -1191,15 +1196,20 @@ def _fail_trace(trace: AgentTrace, exc: Exception) -> None:
 def _season_conversation_store(season: str):
     if season == DEFAULT_SEASON:
         return get_conversation_store()
-    from app.agent.conversation import InMemoryConversationStore
-
     return InMemoryConversationStore()
+
+
+@lru_cache(maxsize=64)
+def _account_conversation_store(uid: str, season: str) -> InMemoryConversationStore:
+    # Working conversation state is ephemeral. Only an explicit Save is durable.
+    return InMemoryConversationStore(max_conversations=24)
 
 
 def _build_stats_agent(
     settings: Settings,
     repo: WarehouseRepository,
     agent_client: Any | None,
+    account_store: InMemoryConversationStore | None = None,
 ) -> StatsAgent:
     from app.agent.runtime_policy import get_runtime_policy
 
@@ -1209,7 +1219,7 @@ def _build_stats_agent(
         client=agent_client,
         conversation_store=None
         if get_runtime_policy() is not None
-        else _season_conversation_store(current_season()),
+        else account_store or _season_conversation_store(current_season()),
     )
 
 
@@ -1218,7 +1228,32 @@ def _prepare_agent_request(
     payload: AgentAskRequest,
     settings: Settings,
 ) -> tuple[str, str, str, AgentTrace]:
-    require_local_history(request, settings)
+    from app.agent.runtime_policy import get_runtime_policy
+
+    # Cookies are shared across localhost ports. Restricted Ask services have
+    # no account routes and must never resolve a session against Firebase.
+    guest_only = (
+        request.scope.get("offline_pts_candidate") or get_runtime_policy() is not None
+    )
+    uid = None if guest_only else accounts.account_uid(request)
+    if not guest_only and accounts.SESSION_COOKIE in request.cookies and uid is None:
+        raise HTTPException(
+            401,
+            "Your account session expired. Sign in again.",
+            headers={"X-Ask-Account-Changed": "1", "Cache-Control": accounts.NO_STORE},
+        )
+    expected = request.headers.getlist("x-ask-account")
+    if uid is not None:
+        accounts.require_account_write(request)
+    if (uid is not None or expected) and expected != [uid or "@guest"]:
+        raise HTTPException(
+            409,
+            "Your account changed. Refresh and try again.",
+            headers={"X-Ask-Account-Changed": "1", "Cache-Control": accounts.NO_STORE},
+        )
+    if uid is None:
+        require_local_history(request, settings)
+    request.state.ask_uid = uid
     request_id = _request_id()
     conversation_id = _conversation_id(payload.conversation_id)
     trace = AgentTrace(
@@ -1227,7 +1262,7 @@ def _prepare_agent_request(
         model="unvalidated",
         conversation_id=conversation_id,
     )
-    if settings.agent_trace_enabled and is_direct_local(request):
+    if uid is None and settings.agent_trace_enabled and is_direct_local(request):
         try:
             trace.private_capture = PrivateCapture(
                 settings_for_season(settings, current_season()),
@@ -1256,13 +1291,17 @@ def _prepare_agent_request(
 
 
 def _restore_agent_context(
-    payload: AgentAskRequest, settings: Settings, conversation_id: str
+    payload: AgentAskRequest,
+    settings: Settings,
+    conversation_id: str,
+    account_store: InMemoryConversationStore | None = None,
 ) -> None:
     # The local history file survives server restarts; recover conversational
     # context without rerunning saved analyses or exposing history remotely.
-    store = _season_conversation_store(current_season())
+    store = account_store or _season_conversation_store(current_season())
     if (
-        payload.conversation_id
+        account_store is None
+        and payload.conversation_id
         and settings.agent_history_enabled
         and not store.get_turns(conversation_id, max_turns=1)
         and not store.get_pending_clarification(conversation_id)
@@ -2124,8 +2163,11 @@ async def _execute_admitted_agent(
     if limit is None:
         limit = int(current_default_thread_limiter().total_tokens)
     trace.capacity["concurrency_limit"] = limit
+    uid = request.state.ask_uid
+    # A tagged tuple cannot collide with a guest's string conversation ID.
+    admission_key = (uid, conversation_id) if uid is not None else conversation_id
     try:
-        lease = admission.acquire(current_season(), conversation_id, limit)
+        lease = admission.acquire(current_season(), admission_key, limit)
     except CapacityExceeded as exc:
         trace.outcome = trace.error_type = exc.code
         await _emit_agent_trace_off_loop(trace)
@@ -2172,14 +2214,19 @@ async def _execute_admitted_agent(
                 # Restore only after admission; rejected work cannot alter state.
                 from app.agent.runtime_policy import get_runtime_policy
 
+                account_store = (
+                    _account_conversation_store(uid, current_season()) if uid else None
+                )
                 if candidate is None and get_runtime_policy() is None:
-                    _restore_agent_context(payload, settings, conversation_id)
+                    _restore_agent_context(
+                        payload, settings, conversation_id, account_store
+                    )
                 if trace.private_capture is not None:
                     trace.private_capture.context(
                         _season_conversation_store(current_season()), conversation_id
                     )
                 agent = (
-                    _build_stats_agent(settings, repo, agent_client)
+                    _build_stats_agent(settings, repo, agent_client, account_store)
                     if candidate is None
                     else None
                 )
@@ -2195,15 +2242,16 @@ async def _execute_admitted_agent(
                 if candidate is not None:
                     answer = candidate.ask(question, settings)
                 else:
-                    answer = cast(StatsAgent, agent).answer(
-                        question,
-                        conversation_id=conversation_id,
-                        trace=trace,
-                        progress_callback=progress if streaming else None,
-                        selected_player=_selected_player(payload),
-                        provider=payload.provider,
-                        model=payload.model,
-                    )
+                    with account_usage_scope(uid, request_id):
+                        answer = cast(StatsAgent, agent).answer(
+                            question,
+                            conversation_id=conversation_id,
+                            trace=trace,
+                            progress_callback=progress if streaming else None,
+                            selected_player=_selected_player(payload),
+                            provider=payload.provider,
+                            model=payload.model,
+                        )
                 if trace.private_capture is not None:
                     trace.private_capture.answer(answer)
                 answer["request_id"] = request_id
@@ -2221,7 +2269,7 @@ async def _execute_admitted_agent(
                             progress({"type": "answer_delta", "delta": chunk})
                 terminal = {"type": "final", "payload": answer}
                 wire = _agent_terminal_bytes(terminal, streaming=streaming)
-                if candidate is None:
+                if candidate is None and uid is None:
                     _record_agent_history(
                         settings,
                         request_id=request_id,
@@ -2371,6 +2419,11 @@ async def api_agent_ask(
             headers={
                 "X-Request-ID": request_id,
                 **({"Cache-Control": "no-store"} if candidate is not None else {}),
+                **(
+                    {"X-Ask-Private": "1", "Cache-Control": accounts.NO_STORE}
+                    if request.state.ask_uid
+                    else {}
+                ),
             },
             candidate=candidate,
             seasons=seasons,
@@ -2443,6 +2496,11 @@ async def api_agent_ask_stream(
         headers={
             "X-Request-ID": request_id,
             **({"Cache-Control": "no-store"} if candidate is not None else {}),
+            **(
+                {"X-Ask-Private": "1", "Cache-Control": accounts.NO_STORE}
+                if request.state.ask_uid
+                else {}
+            ),
         },
     )
 
@@ -2456,6 +2514,8 @@ def api_agent_history(
     q: str = Query(default="", max_length=500),
     conversation_id: str | None = Query(default=None, max_length=200),
 ) -> dict:
+    if accounts.SESSION_COOKIE in request.cookies:
+        raise HTTPException(403, "Account chats use Saved.")
     require_local_history(request, settings)
     if not settings.agent_history_enabled:
         return {"conversations": []}
@@ -2473,6 +2533,8 @@ def api_agent_history_clear(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
+    if accounts.SESSION_COOKIE in request.cookies:
+        raise HTTPException(403, "Account chats use Saved.")
     require_local_history(request, settings)
     if settings.agent_history_enabled:
         clear_history(

@@ -1,3 +1,4 @@
+import {bindGameInspection, mountReportControls, reportCharts, reportContext, reportHighlights, reportLog} from "./ask_reports.js";
 import {bindComparisonPlots} from "./comparison_plot_ui.js";
 import {semanticTable, semanticText, semanticChart, metricName, metricHelp, scopeLabel, displayDate} from "./semantic_presentation.js";
 import {
@@ -24,6 +25,7 @@ import {
   openTab,
   closeTab,
   matchesSession,
+  chatTabLabel,
 } from "./ask_sessions.js";
 import {
   dateLabel,
@@ -35,7 +37,9 @@ import {
   bindMetricHelp,
   ordinal,
 } from "./ask_presentation.js";
-import {bindMetricDrawer} from "./metric_drawer.js";
+import {bindMetricDrawer, clearMetricDrawer} from "./metric_drawer.js";
+import {createAskAccount} from "./ask_account.js";
+import {canSaveQuestion, createSavedView, savedSnapshot} from "./ask_saved.js";
 function escHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -58,8 +62,14 @@ let historyGeneration = 0;
 let historyHasMore = false;
 let viewedPayload = null;
 let navigationGeneration = 0;
+let workspaceGeneration = 0;
 let statusHideTimer = null;
+let account = null;
+let savedView = null;
 
+function allowsGuestStorage() {
+  return !account || account.allowsGuestStorage();
+}
 function storageNotice(message) {
   const el = document.querySelector("[data-storage-notice]");
   if (el) {
@@ -68,6 +78,7 @@ function storageNotice(message) {
   }
 }
 function saveTabs() {
+  if (!allowsGuestStorage()) return;
   try {
     storageProvider()?.setItem(TABS_STORAGE_KEY, JSON.stringify(tabState));
   } catch {
@@ -108,6 +119,39 @@ function restoreDraft() {
   restoreAskSettings(draft.settings || opening);
   resizeQuestionInputs();
 }
+function customChatTitle(id) {
+  return Object.hasOwn(tabState.titles, id) ? tabState.titles[id] : "";
+}
+
+async function saveForAccount(id, turn = null) {
+  const conversation = historyState.conversations.find(chat => chat.id === id);
+  if (!conversation?.turns.length || !account?.isEnabled()) return;
+  const generation = workspaceGeneration;
+  try {
+    const title = turn ? "" : customChatTitle(id);
+    const item = await savedSnapshot(conversation, title, turn);
+    if (generation === workspaceGeneration) savedView.save(item);
+  } catch (error) {
+    if (generation === workspaceGeneration) savedView.notice(
+      error instanceof DOMException ? "This item couldn’t be prepared for saving." : error.message,
+    );
+  }
+}
+
+function renderSaveQuestion(article, conversationId, turn) {
+  if (!article || !turn) return;
+  article.dataset.historyRequestId = turn.request_id;
+  if (!account?.isEnabled() || !canSaveQuestion(turn) ||
+      article.querySelector("[data-save-question]")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button subtle ask-save-question";
+  button.dataset.saveQuestion = "";
+  button.textContent = "Save question";
+  button.addEventListener("click", () => saveForAccount(conversationId, turn));
+  article.querySelector(".agent-turn-question")?.after(button);
+}
+
 function renderTabs() {
   const el = document.querySelector("[data-chat-tabs]");
   if (!el) return;
@@ -116,23 +160,15 @@ function renderTabs() {
     ids
       .map((id, index) => {
         const chat = historyState.conversations.find((c) => c.id === id);
-        const title = chat?.title || "New question";
-        const playerName = chat?.turns.find(
-          (t) => t.payload?.player_profile?.player?.player_name,
-        )?.payload.player_profile.player.player_name;
-        const window =
-          /(?:past|last)\s+(\d+\s+(?:months?|games?|days?|weeks?))/i.exec(
-            title,
-          );
-        const shortTitle =
-          playerName && window
-            ? `${playerName} · ${window[1]}`
-            : title.replace(/^(?:tell me |show me |how has |how is )/i, "");
-        const active = activeConversationId === id && !historyVisible;
-        return `<div class="chat-tab${active ? " is-active" : ""}"><button type="button" role="tab" aria-controls="chat-analysis" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-chat-id="${escHtml(id)}" title="${escHtml(title)}">${escHtml(shortTitle)}</button><button class="chat-close" type="button" aria-label="Close tab: ${escHtml(title)}" data-close-chat="${index}"><img src="/static/icons/x.svg" alt="" /></button></div>`;
+        const title = chat?.turns[0]?.question || chat?.title || "New question";
+        const shortTitle = customChatTitle(id) || chatTabLabel(chat);
+        const active = activeConversationId === id && !historyVisible && !savedView?.isVisible();
+        const save = account?.isEnabled() && chat?.turns.length
+          ? `<button type="button" data-save-chat="${index}">Save chat</button>` : "";
+        return `<div class="chat-tab${active ? " is-active" : ""}"><button type="button" role="tab" aria-controls="chat-analysis" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-chat-id="${escHtml(id)}" title="${escHtml(title)}">${escHtml(shortTitle)}</button><details class="chat-actions" name="ask-tab-actions"><summary aria-label="Options for ${escHtml(shortTitle)}" title="Tab options">⋯</summary><div><button type="button" data-rename-chat="${index}">Rename</button>${save}<button type="button" data-close-chat="${index}">Close tab</button></div></details></div>`;
       })
       .join("") +
-    (!activeConversationId && !historyVisible
+    (!activeConversationId && !historyVisible && !savedView?.isVisible()
       ? '<div class="chat-tab is-active"><button type="button" role="tab" aria-controls="chat-analysis" aria-selected="true" tabindex="0">New question</button></div>'
       : "");
   el.querySelectorAll("[data-chat-id]").forEach((button) => {
@@ -156,11 +192,31 @@ function renderTabs() {
       }
     });
   });
+  el.querySelectorAll("[data-rename-chat]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = ids[Number(button.dataset.renameChat)];
+      button.closest("details").open = false;
+      const dialog = document.querySelector("[data-chat-rename]");
+      dialog.dataset.chatId = id;
+      const field = dialog.querySelector("input");
+      field.value = customChatTitle(id) || chatTabLabel(historyState.conversations.find(c => c.id === id));
+      dialog.showModal();
+      field.select();
+    });
+  });
   el.querySelectorAll("[data-close-chat]").forEach((button) =>
     button.addEventListener("click", () =>
       closeConversationTab(ids[Number(button.dataset.closeChat)]),
     ),
   );
+  el.querySelectorAll("[data-save-chat]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const menu = button.closest("details");
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+      saveForAccount(ids[Number(button.dataset.saveChat)]);
+    });
+  });
   const more = document.querySelector("[data-chat-more]");
   more?.setAttribute("aria-pressed", String(historyVisible));
   el.querySelectorAll("button").forEach((button) => {
@@ -181,10 +237,11 @@ function showHistory(show = true, restore = true) {
   const returning = historyVisible && !show;
   if (show) rememberDraft();
   historyVisible = show;
+  if (show) savedView?.hide();
   const history = document.querySelector("[data-chat-history]");
   const analysis = document.querySelector("[data-chat-analysis]");
   if (history) history.hidden = !show;
-  if (analysis) analysis.hidden = show;
+  if (analysis) analysis.hidden = show || Boolean(savedView?.isVisible());
   renderTabs();
   if (show) {
     renderHistoryList();
@@ -459,7 +516,13 @@ function renderLineChart(chart) {
   const compact = chart.overview && window.innerWidth <= 600;
   const width = chart.overview ? (compact ? 480 : 960) : 720;
   const height = chart.overview ? (compact ? 240 : 300) : 250;
-  const pad = { top: 26, right: 26, bottom: 46, left: 46 };
+  // Reserve space between long tick labels and the first plotted value.
+  const pad = {
+    top: 26,
+    right: compact && chart.percent ? 40 : 26,
+    bottom: 46,
+    left: chart.overview ? (compact ? 92 : 74) : 46,
+  };
   const series = asArray(chart.series).filter(
     (item) => asArray(item.points).length > 0,
   );
@@ -517,11 +580,12 @@ function renderLineChart(chart) {
     .join(" ");
   const dots = points
     .map((point) => {
-      const label = `${chart.overview ? metricAbbreviation(firstSeries) : firstSeries.label || firstSeries.key}: ${formatNumber(point.yValue)}`;
+      const unit = chart.percent ? "%" : "";
+      const label = `${chart.overview ? metricAbbreviation(firstSeries) : firstSeries.label || firstSeries.key}: ${formatNumber(point.yValue)}${unit}`;
       return `
         <g class="agent-point" tabindex="0" aria-label="${escHtml(point.xLabel)} ${escHtml(label)}">
           <circle class="agent-dot" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5" />
-          ${chart.overview && points.length <= 16 ? `<text class="agent-bar-value" text-anchor="middle" x="${point.x}" y="${point.y - 12}">${point.yValue.toFixed(1)}</text>` : ""}
+          ${chart.overview && points.length <= (compact ? 7 : 16) ? `<text class="agent-bar-value" text-anchor="middle" x="${point.x}" y="${point.y - 12}">${point.yValue.toFixed(1)}${unit}</text>` : ""}
           ${tooltipMarkup({ x: point.x, y: point.y, label, meta: point.meta || point.xLabel }, width)}
         </g>
       `;
@@ -530,7 +594,7 @@ function renderLineChart(chart) {
   const referenceY =
     bottom - ((chart.average - yMin) / (yMax - yMin)) * innerHeight;
   const reference = Number.isFinite(chart.average)
-    ? `<line class="agent-reference" x1="${pad.left}" x2="${width - pad.right}" y1="${referenceY}" y2="${referenceY}" /><text class="agent-reference-label" text-anchor="end" x="${width - pad.right}" y="16">Period average: ${chart.average.toFixed(1)}</text>`
+    ? `<line class="agent-reference" x1="${pad.left}" x2="${width - pad.right}" y1="${referenceY}" y2="${referenceY}" /><text class="agent-reference-label" text-anchor="end" x="${width - pad.right}" y="16">${escHtml(chart.referenceLabel || "Period average")}: ${chart.average.toFixed(1)}${chart.percent ? "%" : ""}</text>`
     : "";
   const labelStride = Math.max(1, Math.ceil(points.length / (compact ? 4 : 6)));
   const monthLabels = chart.overview
@@ -855,7 +919,10 @@ function renderPlayerProfile(profile) {
             ${metaParts.length ? `<p class="meta">${metaParts.map(escHtml).join(" · ")}</p>` : ""}
           </div>
         </div>
-        ${safeProfileUrl ? `<a class="button secondary agent-profile-link" href="${escHtml(safeProfileUrl)}">Open profile</a>` : ""}
+        <div class="profile-actions">
+          <player-follow data-id="${escHtml(player.player_id)}" data-name="${escHtml(name)}"></player-follow>
+          ${safeProfileUrl ? `<a class="button secondary agent-profile-link" href="${escHtml(safeProfileUrl)}">Open profile</a>` : ""}
+        </div>
       </div>
       ${chips.length ? `<div class="chip-row agent-profile-chips">${chips.map((chip) => `<span class="chip">${escHtml(chip)}</span>`).join("")}</div>` : ""}
       ${profile.availability_reason ? `<p class="meta">${escHtml(profile.availability_reason)}</p>` : ""}
@@ -1084,6 +1151,21 @@ function answerWithoutScopeNotes(payload) {
   return text;
 }
 
+function overviewAnswer(overview) {
+  const {paragraphs, summaryContext, insights} = overview;
+  const heading = overview.policy && insights[0]?.title || "Performance overview";
+  const [lead, ...more] = paragraphs.filter(p => p !== summaryContext);
+  const detail = more.length
+    ? `<details class="report-copy-details"><summary>Full analysis</summary>${more.map(p => `<p>${escHtml(p)}</p>`).join("")}</details>` : "";
+  return `<div class="result-layout overview-layout">
+    <div class="overall-copy"><h2>${escHtml(heading)}</h2>${lead ? `<p>${escHtml(lead)}</p>` : ""}
+      ${detail}${summaryContext ? `<p class="meta overview-scope">${escHtml(summaryContext)}</p>` : ""}
+    </div>
+    ${reportHighlights(overview)}
+    ${overviewTakeaways(overview)}${reportContext(overview)}
+  </div>`;
+}
+
 function renderAnswerPayload(payload, targetEl) {
   if (!targetEl) return;
   if (withholdKnownInvalid(payload)) {
@@ -1098,7 +1180,7 @@ function renderAnswerPayload(payload, targetEl) {
   }
   const overview = payload.award_evidence || gamePerformance(payload) ? null : overviewPresentation(payload);
   targetEl.innerHTML = overview
-    ? `<div class="result-layout overview-layout"><div class="overall-copy"><h2>Overall</h2>${overview.paragraphs.map((p) => `<p${p === overview.summaryContext ? ' class="meta overview-scope"' : ""}>${escHtml(p)}</p>`).join("")}</div>${overviewTakeaways(overview)}</div>`
+    ? overviewAnswer(overview)
     : `<div class="agent-answer-text agent-answer-markdown">${renderAnswerMarkdown(semanticText(answerWithoutScopeNotes(payload), payload) || "No answer returned.")}</div>${renderClarifyOptions(payload)}`;
   if (payload.availability_evidence && !payload.availability_evidence.policy_version) {
     targetEl.innerHTML += '<p class="meta">Saved answer uses earlier availability rules. Ask again to apply final participation and the limited-minutes filter.</p>';
@@ -1135,6 +1217,12 @@ function syncComposerMode(report) {
   if (composer) composer.dataset.composerMode = followupMode ? "followup" : "new";
   const section = document.querySelector("[data-followup-section]");
   if (section) section.hidden = !followupMode;
+  if (!followupMode) {
+    const context = document.querySelector("[data-followup-context]");
+    const suggestions = document.querySelector("[data-followup-suggestions]");
+    if (context) context.textContent = "";
+    if (suggestions) suggestions.textContent = "";
+  }
   const label = document.querySelector("[data-agent-question-label]");
   if (label) {
     label.textContent = followupMode
@@ -1197,8 +1285,14 @@ function renderAuxiliaryPayload(
   const chartCard = root.querySelector("[data-agent-chart-card]");
   const chartEl = root.querySelector("[data-agent-charts]");
   const sources = root.querySelector("[data-agent-sources]");
-  const showSources = gamePerformance(payload) || payload.publication_id || payload.semantic_evidence?.scope?.operation === "game_log";
-  if (sources) sources.innerHTML = showSources ? renderAskSources(payload, gameRecordSources(payload)) : "";
+  const report = payload.semantic_evidence?.presentation || payload.semantic_evidence?.kind === "player_comparison";
+  const showSources = report || gamePerformance(payload) || payload.publication_id ||
+    payload.semantic_evidence?.scope?.operation === "game_log";
+  if (sources) {
+    const body = showSources ? renderAskSources(payload, gameRecordSources(payload)) : "";
+    sources.innerHTML = report && body && !payload.publication_id
+      ? `<details class="report-source"><summary>Sources and coverage</summary>${body}</details>` : body;
+  }
   if (updateComposer) {
     updateSourceCoverage(payload, root.querySelector(".agent-turn-question")?.textContent || "");
     if (isFollowupReport(payload))
@@ -1216,7 +1310,6 @@ function renderAuxiliaryPayload(
   const exactDate = evidence?.scope?.window_start;
   const oneGameLog = gameLog && (observed === 1 || (exactDate && exactDate === evidence.scope.window_end));
   const tables = scoring || game ? [] : allTables;
-  const charts = scoring || game ? [] : oneGameLog ? allCharts.filter(hasMeaningfulTrend) : allCharts;
   const comparison = comparisonPresentation(payload);
   const focus = root.querySelector("[data-agent-focus-evidence]");
   if (scoring) {
@@ -1244,9 +1337,14 @@ function renderAuxiliaryPayload(
     chartEl.innerHTML = "";
     const profile = root.querySelector("[data-agent-profile]");
     if (profile) profile.innerHTML = comparisonProfiles(comparison);
+    mountReportControls(root, payload, comparison.names, runReport);
     return;
   }
   const overview = game ? null : overviewPresentation(payload);
+  if (overview?.policy && payload.player_profile?.player?.player_name) {
+    mountReportControls(root, payload, [overview.playerName], runReport);
+    if (sources && evidence.report_games?.length) sources.insertAdjacentHTML("afterbegin", reportLog(evidence.report_games));
+  }
   const opponentSplits = opponentSplitsPresentation(payload, renderTable);
   if (opponentSplits && tableHeading) tableHeading.textContent = "Matchup breakdown";
   tableCard.hidden = tables.length === 0;
@@ -1259,10 +1357,15 @@ function renderAuxiliaryPayload(
         .join(""));
   if (opponentSplits) bindRenderedClaims(tableEl, payload, "opponent_splits");
 
+  const charts = overview ? reportCharts(payload)
+    : scoring || game ? [] : oneGameLog ? allCharts.filter(hasMeaningfulTrend) : allCharts;
   chartCard.hidden = charts.length === 0;
   if (overview) { bindRenderedClaims(tableEl, payload, "overview", {}, overview.claimEvidence); bindMetricHelp(tableEl); bindMetricDrawer(tableEl, overview); }
-  if (overview && charts.length)
+  if (overview && charts.length) {
+    const layout = root.querySelector(".overview-layout");
+    if (layout) layout.insertBefore(chartCard, layout.querySelector(".result-takeaways, .report-breakdown"));
     renderOverviewCharts({...payload, charts}, overview.preferredMetric, root);
+  }
   else chartEl.innerHTML = charts.map(chart => renderChart(semanticChart(chart, payload, allCharts.indexOf(chart)))).join("") + renderComparisonExplorer(payload);
   if (payload.comparison_explorer?.detail) {
     chartCard.hidden = false;
@@ -1381,15 +1484,20 @@ function renderOverviewCharts(payload, key, root = document) {
     (m) => m.key === chart.series[0].key,
   );
   const daily = chart.grain === "daily";
-  const open = el.querySelector("[data-overview-chart]")?.open === true;
+  const baseline = metric.sample?.comparison_eligible && Number.isFinite(metric.display_change)
+    && Number.isFinite(metric.previous?.value);
+  const open = el.querySelector("[data-overview-chart]")?.open ?? true;
   const trend = hasMeaningfulTrend(chart);
   const title = trend ? "Performance over time" : "Performance summary";
   const point = asArray(chart.series[0].points).find(entry => Number.isFinite(entry?.y));
   const content = trend
-    ? `<div class="agent-chart overview-chart">${renderLineChart({ ...chart, overview: true, average: metric.value })}</div>
-       <p class="meta">Hover or focus a point for date and sample size. ${daily ? "Days" : "Months"} without appearances are omitted. Refer to the markers for observed dates.</p>`
+    ? `<div class="agent-chart overview-chart">${renderLineChart({ ...chart, overview: true,
+         average: baseline ? metric.previous.value : metric.value,
+         referenceLabel: baseline ? "Baseline" : "Period average", percent:metric.unit === "percent" })}</div>
+       <p class="report-game-readout" data-game-readout hidden></p>
+       <p class="meta">Hover, tap or focus a point for details. ${daily ? "Days" : "Months"} without appearances are omitted. Refer to the markers for observed dates.</p>`
     : point ? `<div class="overview-period-result">
-         <strong>${escHtml(formatNumber(point.y))} ${escHtml(chart.y_label || metricAbbreviation(metric))}</strong>
+         <strong>${escHtml(formatNumber(point.y))}${metric.unit === "percent" ? "%" : ""} ${escHtml(chart.y_label || metricAbbreviation(metric))}</strong>
          <span class="meta">${escHtml(point.meta || point.x)}</span>
        </div>` : "";
   el.innerHTML = `<details class="chart-disclosure" data-overview-chart${open ? " open" : ""}>
@@ -1398,6 +1506,7 @@ function renderOverviewCharts(payload, key, root = document) {
       <div><h2 class="sr-only">${title}</h2><p class="meta">${escHtml(metricAbbreviation(metric))} · ${daily ? "Game-by-game" : "Monthly average"}</p></div>
       <div class="chart-switcher" aria-label="Chart metric">${charts.map((c) => `<button type="button" data-chart-key="${escHtml(c.series[0].key)}" aria-pressed="${c === chart}">${escHtml(metricAbbreviation(c.series[0]))}</button>`).join("")}</div>
     </div>${content}</details>`;
+  bindGameInspection(el, chart, payload.semantic_evidence.report_games);
   el.querySelectorAll("[data-chart-key]").forEach((button) =>
     button.addEventListener("click", () => {
       renderOverviewCharts(payload, button.dataset.chartKey, root);
@@ -1420,8 +1529,12 @@ function validateResponseOwner(payload, request) {
     throw new Error("The response belongs to a different request.");
   if (payload?.request_id) request.serverRequestId = payload.request_id;
 }
+function requestIsCurrent(request) {
+  return request.generation == null || request.generation === workspaceGeneration;
+}
 function requestIsVisible(request) {
-  return activeConversationId === request.conversationId && !historyVisible;
+  return requestIsCurrent(request) && activeConversationId === request.conversationId &&
+    !historyVisible && !savedView?.isVisible();
 }
 
 function truncateText(value, maxLength = 72) {
@@ -1475,6 +1588,7 @@ function normalizeHistoryTurn(rawTurn, fallbackIndex = 0) {
   return {
     request_id: requestId,
     question: String(rawTurn.question || "Question"),
+    season: String(rawTurn.season || ""),
     provider: String(rawTurn.provider || ""),
     model: String(rawTurn.model || ""),
     timestamp,
@@ -1543,9 +1657,10 @@ function serverHistoryEnabled() {
 }
 
 function saveHistoryState(nextState) {
-  const storage = storageProvider();
   const normalized = normalizeHistoryState(nextState);
   historyState = normalized;
+  if (!allowsGuestStorage()) return true;
+  const storage = storageProvider();
   if (!storage) {
     storageNotice(
       serverHistoryEnabled()
@@ -1643,12 +1758,12 @@ function renderHistoryList() {
   const list = document.querySelector("[data-agent-history-list]");
   if (!list) return;
   const conversations = historyState.conversations.filter((c) =>
-    matchesSession(c, historyQuery),
+    matchesSession(c, historyQuery, customChatTitle(c.id)),
   );
   if (!conversations.length) {
     list.innerHTML = `
       <div class="empty-state">
-        <p>${historyQuery ? "No matching chats found." : "Saved chats will appear here after your first answer."}</p>
+        <p>${historyQuery ? "No matching chats found." : "Recent chats will appear here after your first answer."}</p>
       </div>
     `;
     return;
@@ -1660,7 +1775,7 @@ function renderHistoryList() {
         conversation.id === activeConversationId ? " is-active" : "";
       return `
         <button class="agent-history-item${active}" type="button" data-history-conversation-id="${escHtml(conversation.id)}">
-          <span class="agent-history-title">${escHtml(conversation.title)}</span>
+          <span class="agent-history-title">${escHtml(customChatTitle(conversation.id) || conversation.title)}</span>
           <span class="agent-history-meta">${escHtml(formatHistoryDate(conversation.updated_at))} · ${Math.max(0, turnCount - 1)} ${turnCount === 2 ? "follow-up" : "follow-ups"} · Open analysis →</span>
         </button>
       `;
@@ -1673,7 +1788,7 @@ function renderHistoryList() {
   });
 }
 
-function persistHistoryTurn(question, payload, ownerId = null, requestBody = null) {
+function persistHistoryTurn(question, payload, ownerId = null, requestBody = null, season = "") {
   const payloadObject = payload && typeof payload === "object" ? payload : {};
   const conversationId = String(
     ownerId || payloadObject.conversation_id || activeConversationId || newConversationId(),
@@ -1691,6 +1806,7 @@ function persistHistoryTurn(question, payload, ownerId = null, requestBody = nul
   const turn = normalizeHistoryTurn({
     request_id: payloadObject.request_id || crypto.randomUUID(),
     question,
+    season,
     provider,
     model,
     timestamp: nowIso(),
@@ -1714,6 +1830,7 @@ function persistHistoryTurn(question, payload, ownerId = null, requestBody = nul
   saveTabs();
   renderTabs();
   renderHistoryList();
+  return turn;
 }
 
 function appendRestoredTurn(turn, isLatest, preceding) {
@@ -1722,7 +1839,6 @@ function appendRestoredTurn(turn, isLatest, preceding) {
   const article = document.createElement("article");
   article.className = "agent-turn";
   article.tabIndex = 0;
-  article.dataset.historyRequestId = turn.request_id;
   article.innerHTML = `
     <div class="agent-turn-question">${escHtml(turn.question)}</div>
     <div data-agent-profile></div>
@@ -1737,6 +1853,7 @@ function appendRestoredTurn(turn, isLatest, preceding) {
     answerEl?.parentElement || document,
     isLatest,
   );
+  renderSaveQuestion(article, activeConversationId, turn);
   if (isLatest && turn.payload.status && !["ok", "clarification_required"].includes(turn.payload.status)) {
     const notice = document.createElement("p");
     notice.className = "meta";
@@ -1784,15 +1901,17 @@ function appendRestoredTurn(turn, isLatest, preceding) {
 async function restoreConversation(conversationId) {
   const navigation = ++navigationGeneration;
   if (!historyState.conversations.some((c) => c.id === conversationId) && !tabState.drafts[conversationId]) {
+    if (!allowsGuestStorage()) return;
     try {
       const response = await seasonFetch(
         `/api/agent/history?conversation_id=${encodeURIComponent(conversationId)}`,
       );
       if (!response.ok) throw new Error("History unavailable");
-      saveHistoryState(
-        mergeHistoryConversations((await response.json()).conversations),
-      );
+      const result = await response.json();
+      if (navigation !== navigationGeneration || !allowsGuestStorage()) return;
+      saveHistoryState(mergeHistoryConversations(result.conversations));
     } catch {
+      if (navigation !== navigationGeneration) return;
       storageNotice(
         "This saved chat is not in the browser cache and local history could not be reached.",
       );
@@ -1836,6 +1955,7 @@ async function restoreConversation(conversationId) {
     statusEl.hidden = !runtimeFor().inFlight;
   }
   tabState = openTab(tabState, conversationId);
+  savedView?.hide();
   showHistory(false, false);
   restoreDraft();
   saveTabs();
@@ -1865,6 +1985,7 @@ function startNewChat() {
   );
   if (statusEl) statusEl.textContent = "Ready";
   if (statusEl) statusEl.hidden = true;
+  savedView?.hide();
   showHistory(false, false);
   restoreDraft();
   saveTabs();
@@ -1879,9 +2000,11 @@ async function clearHistory() {
     return;
   }
   historyState = { version: 1, conversations: [] };
-  removeStoredHistory();
+  tabState.titles = {};
+  if (allowsGuestStorage()) removeStoredHistory();
   startNewChat();
   renderHistoryList();
+  if (!allowsGuestStorage()) return;
   try {
     await seasonFetch("/api/agent/history", { method: "DELETE" });
   } catch {
@@ -1890,6 +2013,7 @@ async function clearHistory() {
 }
 
 async function loadServerHistory(reset = false) {
+  if (!allowsGuestStorage()) return;
   if (reset) {
     historyOffset = 0;
     historyGeneration += 1;
@@ -1905,7 +2029,7 @@ async function loadServerHistory(reset = false) {
     );
     if (!response.ok) throw new Error("History unavailable");
     const payload = await response.json();
-    if (generation !== historyGeneration) return;
+    if (generation !== historyGeneration || !allowsGuestStorage()) return;
     const merged = mergeHistoryConversations(payload.conversations);
     saveHistoryState(merged);
     renderHistoryList();
@@ -1926,30 +2050,104 @@ async function loadServerHistory(reset = false) {
   }
 }
 
-function initHistory() {
-  historyState = loadHistoryState();
+function loadWorkspace() {
+  historyState = allowsGuestStorage() ? loadHistoryState() : {version: 1, conversations: []};
   try {
-    tabState = normalizeTabs(
-      JSON.parse(storageProvider()?.getItem(TABS_STORAGE_KEY) || "{}"),
-    );
+    const raw = allowsGuestStorage() ? storageProvider()?.getItem(TABS_STORAGE_KEY) : null;
+    tabState = normalizeTabs(JSON.parse(raw || "{}"));
   } catch {
     tabState = normalizeTabs();
   }
   if (!tabState.open.length)
     tabState.open = historyState.conversations.slice(0, 4).map((c) => c.id);
+  if (tabState.active) restoreConversation(tabState.active);
+  else {
+    const legacyDraft = tabState.drafts.new;
+    startNewChat();
+    if (legacyDraft) {
+      tabState.drafts[activeConversationId] = legacyDraft;
+      delete tabState.drafts.new;
+      restoreDraft();
+      saveTabs();
+    }
+  }
+  loadServerHistory();
+}
+
+function resetWorkspace() {
+  clearMetricDrawer();
+  workspaceGeneration += 1;
+  navigationGeneration += 1;
+  historyGeneration += 1;
+  historyQuery = "";
+  historyOffset = 0;
+  historyHasMore = false;
+  tabState = normalizeTabs();
+  historyState = {version: 1, conversations: []};
+  for (const runtime of conversationRuntime.values()) runtime.pending?.controller?.abort();
+  conversationRuntime.clear();
+  // Aborted requests no longer own the composer, even if restoring the next
+  // account's active tab fails or is still waiting for local history.
+  setBusy(false);
+  const status = document.querySelector("[data-agent-status]");
+  status.hidden = true;
+  status.textContent = "";
+  document.querySelector("[data-agent-empty]").hidden = false;
+  activeConversationId = null;
+  const rename = document.querySelector("[data-chat-rename]");
+  if (rename?.open) {
+    rename.returnValue = "";
+    rename.close();
+  }
+  if (rename) rename.querySelector("input").value = "";
+  document.querySelector("[data-agent-question]").value = "";
+  document.querySelector("[data-history-search]").value = "";
+  document.querySelector("[data-agent-answer]").replaceChildren();
+  document.querySelector("[data-agent-history-list]").replaceChildren();
+  document.querySelector("[data-history-load-more]").hidden = true;
+  storageNotice("");
+  resetAuxiliaryPanels();
+  showHistory(false, false);
+  loadWorkspace();
+  renderTabs();
+  renderHistoryList();
+}
+
+function initHistory() {
+  loadWorkspace();
   renderHistoryList();
   renderTabs();
   const newButton = document.querySelector("[data-agent-new-chat]");
+  const rename = document.querySelector("[data-chat-rename]");
+  // A reload can happen before the native dialog dispatches its close event.
+  rename?.addEventListener("submit", event => {
+    if (event.submitter?.value !== "save") return;
+    const id = rename.dataset.chatId;
+    const name = rename.querySelector("input").value.trim();
+    if (name) tabState.titles = { ...tabState.titles, [id]: name };
+    else delete tabState.titles[id];
+    saveTabs();
+    renderTabs();
+    renderHistoryList();
+  });
+  rename?.addEventListener("close", () => {
+    const id = rename.dataset.chatId;
+    rename.returnValue = "";
+    document.querySelector(`[data-chat-id="${CSS.escape(id)}"]`)?.focus();
+  });
   const clearButton = document.querySelector("[data-agent-clear-history]");
   if (newButton instanceof HTMLButtonElement) {
     newButton.addEventListener("click", startNewChat);
+    newButton.disabled = false;
   }
   if (clearButton instanceof HTMLButtonElement) {
     clearButton.addEventListener("click", clearHistory);
   }
-  document
-    .querySelector("[data-chat-more]")
-    ?.addEventListener("click", () => showHistory());
+  const more = document.querySelector("[data-chat-more]");
+  if (more) {
+    more.addEventListener("click", () => showHistory());
+    more.disabled = false;
+  }
   document
     .querySelector("[data-history-back]")
     ?.addEventListener("click", () => showHistory(false));
@@ -1966,22 +2164,10 @@ function initHistory() {
       clearTimeout(timer);
       timer = setTimeout(() => loadServerHistory(true), 250);
     });
-  if (tabState.active) restoreConversation(tabState.active);
-  else {
-    const legacyDraft = tabState.drafts.new;
-    startNewChat();
-    if (legacyDraft) {
-      tabState.drafts[activeConversationId] = legacyDraft;
-      delete tabState.drafts.new;
-      restoreDraft();
-      saveTabs();
-    }
-  }
-  loadServerHistory();
 }
 
 function handleStreamEvent(eventName, payload, state) {
-  if (state.finished) return;
+  if (state.finished || !requestIsCurrent(state)) return;
   const statusEl = requestIsVisible(state) ? document.querySelector("[data-agent-status]") : null;
   if (!requestIsVisible(state) && !["meta", "answer_delta", "final", "error"].includes(eventName)) return;
   if (eventName === "meta") {
@@ -2008,7 +2194,7 @@ function handleStreamEvent(eventName, payload, state) {
   }
   if (eventName === "final") {
     validateResponseOwner(payload.payload, state);
-    persistHistoryTurn(state.question, payload.payload || {}, state.conversationId, state.body);
+    const turn = persistHistoryTurn(state.question, payload.payload || {}, state.conversationId, state.body, state.season);
     if (isFollowupReport(payload.payload)) {
       const draft = tabState.drafts[state.conversationId];
       if (draft && String(draft.question || "").trim() === String(state.question || "").trim()) {
@@ -2026,6 +2212,9 @@ function handleStreamEvent(eventName, payload, state) {
         input.value = "";
       }
       renderPayload(payload.payload || {}, true);
+      if (account) {
+        renderSaveQuestion(runtimeFor().currentAnswerEl?.closest(".agent-turn"), state.conversationId, turn);
+      }
       if (statusEl) statusEl.textContent = "Answered";
     }
     state.finished = true;
@@ -2225,6 +2414,7 @@ function buildAskBody(question, selection, conversationId = activeConversationId
         as_of: scope.as_of || null,
         season_type: scope.season_type || null,
         playoff_round: scope.playoff_round || null,
+        ...(scope.report_baseline ? {report_baseline: scope.report_baseline} : {}),
         team_abbr: scope.team_abbr || null,
         opponent_abbr: scope.opponent_abbr || null,
         home_away: scope.home_away || null,
@@ -2291,6 +2481,7 @@ function parseSseChunk(buffer, onEvent) {
 }
 
 function renderAskFailure(message, statusText, request) {
+  if (request && !requestIsCurrent(request)) return;
   if (request) runtimeFor(request.conversationId).error = {
     message, statusText, question: request.question,
   };
@@ -2311,11 +2502,32 @@ function renderAskFailure(message, statusText, request) {
 }
 
 async function askQuestionStream(request) {
+  const identity = account?.expectedIdentity();
+  const headers = {"Content-Type": "application/json"};
+  if (identity) {
+    // Another tab may already have changed the session cookie.
+    headers["X-Ask-Account"] = identity;
+    headers["X-Requested-With"] = "NBA Stats Desk";
+  }
   const response = await seasonFetch("/api/agent/ask/stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(request.body),
+    signal: request.controller?.signal,
   });
+  if (!requestIsCurrent(request)) {
+    await response.body?.cancel();
+    return;
+  }
+  if (account && (response.headers?.get("X-Ask-Account-Changed") === "1" ||
+      response.headers?.get("X-Ask-Private") === "1" && identity === "@guest")) {
+    await response.body?.cancel();
+    await account.refresh();
+    const message = "Your account changed. Submit the question again to continue.";
+    if (requestIsCurrent(request)) renderAskFailure(message, "Account changed", request);
+    else savedView?.notice(message);
+    return;
+  }
   if (!response.ok) {
     // The server answered (rate limit, validation, ...): surface its detail
     // without automatically submitting a second request.
@@ -2398,6 +2610,12 @@ function askNewQuestion(question) {
   return askQuestion(question);
 }
 
+function runReport(question) {
+  if (runtimeFor().inFlight) return;
+  void askQuestion(question);
+  runtimeFor().currentAnswerEl?.closest(".agent-turn")?.scrollIntoView({block:"start"});
+}
+
 async function askQuestion(question, selection = null) {
   if (runtimeFor().inFlight || !String(question).trim()) return;
   navigationGeneration += 1;
@@ -2405,8 +2623,9 @@ async function askQuestion(question, selection = null) {
   if (!activeConversationId) startNewChat();
   const owner = runtimeFor();
   const body = buildAskBody(question, selection);
-  const request = {conversationId: activeConversationId, question, body,
-    answerText: "", finished: false, eventCount: 0};
+  const request = {conversationId: activeConversationId, question, body, season: selectedSeason(),
+    answerText: "", finished: false, eventCount: 0, generation: workspaceGeneration,
+    controller: new AbortController()};
   owner.pending = request;
   owner.error = null;
   owner.inFlight = true;
@@ -2438,6 +2657,7 @@ async function askQuestion(question, selection = null) {
   } finally {
     owner.inFlight = false;
     owner.pending = null;
+    if (!requestIsCurrent(request)) return;
     if (!requestIsVisible(request)) { renderTabs(); return; }
     setBusy(false);
     renderTabs();
@@ -2466,17 +2686,61 @@ function setBusy(busy) {
   if (status) status.dataset.thinking = String(busy);
   document
     .querySelectorAll(
-      "[data-agent-submit], [data-saved-question-retry], [data-scoring-game-log], [data-agent-provider], [data-agent-model]",
+      ".report-controls button, [data-agent-submit], [data-saved-question-retry], [data-scoring-game-log], [data-agent-provider], [data-agent-model]",
     )
     .forEach((el) => {
       el.disabled = busy;
     });
 }
 
-function initAgentPage() {
+async function initAgentPage() {
   window.addEventListener("resize", resizeQuestionInputs);
   bindExampleButtons();
   initProviderSelect();
+  if (document.querySelector("[data-ask-account]")) {
+    let initialized = false;
+    const updateHistoryScope = () => {
+      document.querySelector("[data-history-scope]").hidden = !allowsGuestStorage();
+      if (!allowsGuestStorage()) document.querySelector("[data-history-state]").textContent =
+        account.isEnabled()
+          ? "Recent chats on this page. Use Saved to keep a chat in your account."
+          : "Recent chats on this page.";
+    };
+    account = createAskAccount(preserve => {
+      savedView.accountChanged(preserve);
+      if (initialized && !preserve) resetWorkspace();
+      if (preserve) {
+        historyGeneration += 1;
+        renderTabs();
+        // Restore Save on answers completed while accounts were unavailable
+        // without rebuilding the thread or interrupting a pending question.
+        const chat = historyState.conversations.find(c => c.id === activeConversationId);
+        for (const article of document.querySelectorAll(".agent-turn[data-history-request-id]")) {
+          if (!account.isEnabled()) {
+            article.querySelector("[data-save-question]")?.remove();
+            continue;
+          }
+          const turn = chat?.turns.find(t => t.request_id === article.dataset.historyRequestId);
+          renderSaveQuestion(article, activeConversationId, turn);
+        }
+      }
+      updateHistoryScope();
+    });
+    savedView = createSavedView(account, (visible, returning) => {
+      if (visible) {
+        rememberDraft();
+        historyVisible = false;
+        document.querySelector("[data-chat-history]").hidden = true;
+      }
+      document.querySelector("[data-chat-analysis]").hidden = visible || historyVisible;
+      renderTabs();
+      if (!visible) resizeQuestionInputs();
+      if (returning && activeConversationId) restoreConversation(activeConversationId);
+    });
+    await account.refresh();
+    updateHistoryScope();
+    initialized = true;
+  }
   initHistory();
   const form = document.querySelector("[data-agent-form]");
   const input = document.querySelector("[data-agent-question]");
@@ -2553,6 +2817,8 @@ function initAgentPage() {
       form.requestSubmit();
     }
   });
+  input.disabled = false;
+  setBusy(runtimeFor().inFlight);
 }
 
 if (typeof window === "undefined" || window.__NBA_ASK_TEST_HOOKS__) {

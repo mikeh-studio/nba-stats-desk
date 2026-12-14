@@ -15,11 +15,12 @@
           {% endif %}
         </div>
         <div>
-          <div class="eyebrow">{% if player_detail.player.team_abbr %}{{ player_detail.player.team_abbr }} · {% endif %}{{ season }}</div>
+          <div class="eyebrow">{% if player_detail.player.team_abbr %}{{ player_detail.player.team_abbr }} · {% endif %}{{ player_detail.player.season or season }}</div>
           <h1>{{ player_detail.player.player_name }}</h1>
         </div>
       </div>
       <div class="hero-actions">
+        <player-follow data-id="{{ player_detail.player.player_id }}" data-name="{{ player_detail.player.player_name }}"></player-follow>
         {% if player_detail.player.overall_rank %}
           <span class="status">Rank #{{ player_detail.player.overall_rank }}</span>
         {% else %}
@@ -108,11 +109,13 @@
         <div class="card-header">
           <div>
             <h2>Performance</h2>
-            <p class="meta">{{ player_detail.sample.games_sampled or 0 }} games sampled · {{ player_detail.sample.sample_status }}</p>
+            <p class="meta">{{ player_detail.sample.games_sampled or 0 }} games sampled{% if player_detail.sample.sample_status %} · {{ player_detail.sample.sample_status }}{% endif %}</p>
           </div>
+          {% if player_detail.sample.qualification_games %}
           <div class="card-header-actions">
             <span class="status">{{ player_detail.sample.qualification_games }}+ game page</span>
           </div>
+          {% endif %}
         </div>
         {% if player_detail.sample.sample_warning %}
           <div class="notice">

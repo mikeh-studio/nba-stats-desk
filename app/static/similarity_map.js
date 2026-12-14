@@ -421,6 +421,13 @@ import {
     return dot;
   }
 
+  function renderFollow(id, player) {
+    const follow = document.createElement("player-follow");
+    follow.dataset.id = player.player_id || "";
+    follow.dataset.name = player.player_name || "";
+    $(id).replaceChildren(follow);
+  }
+
   function renderAnchor(orbit) {
     const anchor = orbit.anchor || {};
     setAvatar($("orbit-anchor-photo"), anchor, "large");
@@ -438,6 +445,7 @@ import {
     renderBlend($("orbit-anchor-blend"), anchor.archetype_blend);
     const sentence = blendSentence(anchor.archetype_blend);
     $("orbit-anchor-blend-text").textContent = sentence ? "Plays like " + sentence : "";
+    renderFollow("orbit-anchor-follow", anchor);
     const detail = $("orbit-anchor-detail");
     if (anchor.player_id) {
       detail.href = "/players/" + anchor.player_id;
@@ -526,6 +534,7 @@ import {
       why.hidden = true;
       return;
     }
+    renderFollow("orbit-why-follow", neighbor);
     setAvatar($("orbit-why-photo"), neighbor, "small");
     $("orbit-why-title").textContent = "Why " + (neighbor.player_name || "they") + " matches";
     $("orbit-why-score").textContent = formatScore(neighbor.similarity_score);

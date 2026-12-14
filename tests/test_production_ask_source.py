@@ -1166,3 +1166,69 @@ def test_explicit_legacy_mode_retains_unpublished_current_behavior(production):
     payload = ask(client, OPENER)
     assert not payload.get("publication_id")
     assert legacy.calls and DEFAULT_SEASON in legacy.calls[0]
+
+
+@pytest.mark.parametrize("endpoint", ["ask", "ask/stream"])
+@pytest.mark.parametrize("phase", ["regular season ", ""])
+def test_interactive_report_respects_publication_boundaries(
+    production, endpoint, phase
+):
+    client, _, reads, legacy, _ = production
+    question = (
+        f"How did Taylor Example perform in the last 5 games of the "
+        f"{DEFAULT_SEASON} {phase}as of {LAST} using season baseline?"
+    )
+    report = ask(client, question, endpoint=endpoint)
+    assert report["status"] == "ok", report["answer"]
+    assert report["publication_id"] == ACTIVE
+    ev = report["semantic_evidence"]
+    assert ev["scope"]["previous_start"] == FIRST
+    assert ev["scope"]["previous_end"] == LAST
+    assert ev["scope"]["phases"] == ev["scope"]["previous_phases"] == ["Regular Season"]
+    assert ev["scope"]["comparison_intent"]["baseline_phases"] == ["Regular Season"]
+    assert [g["pts"] for g in ev["report_games"]] == [15, 30]
+    assert ev["metrics"][0]["display_change"] is None
+    unavailable = ask(
+        client,
+        question.replace("season baseline", "prior-year baseline"),
+        endpoint=endpoint,
+    )
+    assert unavailable["status"] == "unsupported_coverage"
+    assert unavailable["semantic_evidence"] is None
+    assert reads and not legacy.calls
+
+
+@pytest.mark.parametrize("endpoint", ["ask", "ask/stream"])
+def test_recent_publication_period_uses_prior_verified_appearances(
+    production, endpoint
+):
+    client, captured, _, legacy, _ = production
+    rows = captured[ACTIVE].evidence.rows
+    template = rows[0]
+    rows[:] = [
+        dict(
+            template,
+            game_id=f"{i:010}",
+            game_date=f"{EARLY[:-2]}{i:02}",
+            pts=10 if i <= 5 else 20,
+            fgm=5 if i <= 5 else 10,
+            fga=12,
+            fg3m=0,
+            fg3a=0,
+            ftm=0,
+            fta=0,
+        )
+        for i in range(1, 11)
+    ]
+    report = ask(
+        client,
+        f"How did Taylor Example perform in the last 5 games of the {DEFAULT_SEASON} regular season as of {LAST}?",
+        endpoint=endpoint,
+    )
+    assert report["status"] == "ok", report["answer"]
+    ev = report["semantic_evidence"]
+    assert ev["scope"]["previous_start"] == EARLY
+    assert ev["scope"]["previous_end"] == f"{EARLY[:-2]}05"
+    assert ev["metrics"][0]["previous"]["value"] == 10
+    assert ev["metrics"][0]["display_change"] == 10
+    assert not legacy.calls

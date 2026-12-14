@@ -123,3 +123,18 @@ test("asset health distinguishes retained publication time from source date", ()
   assert.match(text, /Last successful refresh: Jun 19, 2026/);
   assert.match(text, /Latest source data: Jun 18, 2026/);
 });
+
+test("Following preserves legacy IDs and stores only current guest labels", async () => {
+  const {guestPlayers} = await import("../app/static/following.js");
+  const storage = createStorage('{"version":1,"player_ids":[7]}');
+  const player = {player_id: 8, player_name: "Avery Example"};
+  const follow = {...player, following: true};
+  assert.deepEqual(guestPlayers(storage, follow), [{player_id: 7, player_name: "Player #7"}, player]);
+  assert.equal(guestPlayers(storage, follow).length, 2);
+  assert.deepEqual(guestPlayers(storage), guestPlayers(storage, follow));
+  guestPlayers(storage, {...player, following: false});
+  assert.equal(storage.getItem(TRACKING_KEY), '{"version":1,"player_ids":[7]}');
+  assert.deepEqual(parseTrackedPayload('{"version":1,"player_ids":[-7]}').player_ids, []);
+  assert.deepEqual(parseTrackedPayload('{"version":1,"player_ids":[7],"names":{"7":"<img>"}}'),
+    {version: 1, player_ids: [7]});
+});

@@ -8,10 +8,13 @@ from typing import Any
 
 from jsonschema import validate
 
+from app.agent.account_usage import capture_usage, mark_transport_started
 from app.config import OPENROUTER_AGENT_MODEL_VALUES
 
 
 class OpenRouterResponsesClient:
+    meter_at_dispatch = True
+
     def __init__(self, client: Any) -> None:
         self.client = client
         self.responses = self
@@ -90,7 +93,9 @@ class OpenRouterResponsesClient:
                 }
                 for t in tools
             ]
+        mark_transport_started(model)
         completion = self.client.chat.completions.create(**params)
+        capture_usage(getattr(completion, "usage", None))
         choice = completion.choices[0]
         if choice.finish_reason not in ("stop", "tool_calls"):
             raise ValueError("OpenRouter response was incomplete or filtered")

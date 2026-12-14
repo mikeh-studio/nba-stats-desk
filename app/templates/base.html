@@ -59,38 +59,54 @@
             <div class="nav-tabs">
               <a href="/ask"{% if nav_path.startswith('/ask') %} class="is-active" aria-current="page"{% endif %}>ASK</a>
               <a href="/comps" title="Player Comps"{% if nav_path.startswith('/comps') or nav_path.startswith('/similarity-') %} class="is-active" aria-current="page"{% endif %}>COMPS</a>
+              <button type="button" data-following-open aria-haspopup="dialog" hidden>Following</button>
               {% if request.app.state.jobs_monitor_enabled|default(false) %}<a href="/jobs-monitor/">JOBS</a>{% endif %}
             </div>
           </div>
         </nav>
         {% block content %}{% endblock %}
-        <details class="publication-health" data-publication-health>
-          <summary>Source &amp; Coverage</summary>
-          <div class="coverage-panel">
-            <section aria-label="Available data">
-              <h3>Available data</h3>
-              <p class="status loading" data-health-status>Checking data status…</p>
-              <p class="meta" data-health-season></p>
-              <ul data-health-assets></ul>
-            </section>
-            <section data-answer-coverage hidden aria-label="Current answer">
-              <h3>Current answer</h3>
-              <p class="meta" data-coverage-question></p>
-              <div data-answer-context></div>
-            </section>
-          </div>
-        </details>
         <footer class="site-footer">
-          <p class="site-footer-brand"><strong>{{ site_name }}</strong> is an independent analytics project. It is not affiliated with or endorsed by the NBA or its teams.</p>
-          <p class="meta">Statistics come from public NBA box scores; open Source &amp; Coverage above to see what is loaded and how fresh it is. Ask chats are saved in this browser, and your questions are sent to this server to be answered.</p>
-          <nav class="site-footer-links" aria-label="Footer">
-            <a href="{{ repo_url }}#how-ask-answers-a-question">How Ask works</a>
-            <a href="/similarity-methodology">Comps methodology</a>
-            <a href="{{ repo_url }}">Source code</a>
-          </nav>
+          <details class="publication-health" data-publication-health>
+            <summary>Sources, coverage &amp; privacy</summary>
+            <div class="coverage-panel">
+              <section aria-label="Available data">
+                <h3>Available data</h3>
+                <p class="meta">Statistics come from public NBA box scores.</p>
+                <p class="status loading" data-health-status>Checking data status…</p>
+                <p class="meta" data-health-season></p>
+                <ul data-health-assets></ul>
+              </section>
+              <section data-answer-coverage hidden aria-label="Current answer">
+                <h3>Current answer</h3>
+                <p class="meta" data-coverage-question></p>
+                <div data-answer-context></div>
+              </section>
+            </div>
+            <div class="site-footer-info">
+              <p><strong>{{ site_name }}</strong> is an independent analytics project. It is not affiliated with or endorsed by the NBA or its teams.</p>
+              <p>Ask sends your questions to the server for processing. Guest chats and followed players are saved in this browser.{% if server_history %} This local app also keeps a history file.{% endif %} When signed in, you can save questions, chats and followed players to your account.</p>
+              <nav class="site-footer-links" aria-label="Footer">
+                <a href="{{ repo_url }}#how-ask-answers-a-question">How Ask works</a>
+                <a href="/similarity-methodology">Comps methodology</a>
+                <a href="{{ repo_url }}">Source code</a>
+              </nav>
+            </div>
+          </details>
         </footer>
       </div>
     </main>
+    <dialog class="following-dialog" aria-labelledby="following-heading" data-following-dialog>
+      <form method="dialog" class="following-heading">
+        <h2 id="following-heading">Following <span data-following-count></span></h2>
+        <button class="button secondary" aria-label="Close Following">Close</button>
+      </form>
+      <p class="meta" data-following-scope></p>
+      <input class="input" type="search" data-following-search maxlength="64" aria-label="Find a player to follow" placeholder="Find a player to follow" autocomplete="off" />
+      <div data-following-results hidden></div>
+      <p class="meta" data-following-status role="status"></p>
+      <ul data-following-list aria-label="Followed players"></ul>
+    </dialog>
+    <div class="following-notice" role="status" data-following-notice hidden></div>
     <script type="module" src="/static/workbench.js?v={{ static_version }}"></script>
   </body>
 </html>

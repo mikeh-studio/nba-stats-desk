@@ -11,6 +11,8 @@ from threading import RLock
 from time import monotonic, sleep
 from typing import Any, Callable
 
+from app.agent.account_usage import capture_usage, model_attempt
+
 
 class ExecutionFailure(RuntimeError):
     def __init__(self, code: str):
@@ -351,7 +353,13 @@ def create_response(
                 }
                 else "generation"
             ):
-                response = configured.responses.create(**kwargs, **extra)
+                with model_attempt(
+                    policy.provider,
+                    kwargs.get("model"),
+                    deferred=getattr(configured, "meter_at_dispatch", False) is True,
+                ):
+                    response = configured.responses.create(**kwargs, **extra)
+                    capture_usage(getattr(response, "usage", None))
             checkpoint()
             return response
         except ExecutionFailure:

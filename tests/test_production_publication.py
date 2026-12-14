@@ -809,6 +809,10 @@ def test_full_app_publication_overlay_preserves_legacy_and_rechecks_authority(
                 params={"season": "2026-27", "publication_id": pid},
             )
             assert season_profile.status_code == 200
+            assert (
+                '<player-follow data-id="101" data-name="Test Player A"'
+                in season_profile.text
+            )
             hint = c.get(
                 "/players/101/content",
                 params={"season": "2026-27", "publication_id": pid},
