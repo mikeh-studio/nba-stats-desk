@@ -114,14 +114,16 @@ export function createAskAccount(onChange = () => {}) {
           refreshAfterMutation = true;
           return;
         }
-        cancelDialog();
+        // A stale tab may have signed in as the same user. Hide private
+        // work until the identity is verified without discarding it first.
+        suspendWorkspace(false);
         version += 1;
-        applyState(null);
         refresh();
       });
     }
     renderDialog();
-    if (previousScope !== currentScope || availabilityChanged) onChange(preserve);
+    if (previousScope !== currentScope) onChange(preserve);
+    else if (availabilityChanged) onChange(true);
     if (interrupted) interrupted.hidden = true;
     if (root) {
       root.inert = false;
@@ -149,7 +151,9 @@ export function createAskAccount(onChange = () => {}) {
         suspendWorkspace(true);
         return;
       }
-      applyState(next);
+      // A guest can keep using browser history during an outage. Leave
+      // enabled unset on first load so a later focus retries the check.
+      applyState(next ?? state ?? {user: null});
     }).finally(() => {
       if (checking?.version === current) checking = null;
     });

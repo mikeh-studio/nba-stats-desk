@@ -97,7 +97,14 @@ If the account check fails while a signed-in page is open, Ask hides the
 workspace, closes metric details and offers **Retry account check**. Unsaved
 work stays in memory until a successful check confirms the same account or
 clears the workspace on sign-out or an account switch. Reloading the page
-still discards unsaved account work.
+still discards unsaved account work. A sign-in notification from another tab
+also rechecks the owner before clearing anything. When no signed-in owner is
+known, a failed check leaves guest history and Following in browser storage.
+Ask retries on focus and keeps guest chats open if the user is still a guest.
+
+Saved answers display as text. Markdown line breaks written as `<br>` become
+newlines, and literal angle brackets stay intact. HTML report tables and
+documents are rejected.
 
 Saved items live in `ask_accounts/{sha256(uid)}/saved/{item_id}`.
 Saving the same source again updates its snapshot; repeated identical saves are

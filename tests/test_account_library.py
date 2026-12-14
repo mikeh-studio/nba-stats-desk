@@ -388,6 +388,19 @@ def test_saved_import_accepts_plain_text_and_excludes_report_html(service, docum
     assert post("<table><tr><td>Weekly report</td></tr></table>").status_code == 422
 
 
+@pytest.mark.parametrize("kind", ["question", "chat"])
+def test_saved_markdown_breaks_and_literal_angles(service, documents, kind):
+    service.login()
+    turn = {**TURN, "answer": "| Assists<br />per game | <league average> |"}
+    turns = [turn] if kind == "question" else [TURN, turn]
+    item = {**ITEM, "kind": kind, "turns": turns}
+    saved = service.client.post("/api/saved", headers=ALICE, json=item)
+    assert saved.status_code == 200
+    item_id = saved.json()["item"]["id"]
+    detail = service.client.get(f"/api/saved/{item_id}", headers=ALICE).json()["item"]
+    assert detail["turns"][-1]["answer"] == "| Assists\nper game | <league average> |"
+
+
 def test_sdk_verifies_project_issuer_and_audience_offline(monkeypatch):
     import firebase_admin
     import jwt
