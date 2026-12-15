@@ -396,7 +396,7 @@ Neither suite establishes live warehouse freshness or deployment health.
 
 The `invalid_plan` case injects a planner response that proposes raw SQL and
 expects HTTP 502. With `--deterministic-common` alone or all four flags enabled,
-the exact-match planner answers the question before the injected response is
+the exact-match planner supplies a valid plan before the injected response is
 used. The case fails because it receives a valid stats result. It passes in
 the default controlled run and with only `--serving-fixture`, `--formula-cache`
 and `--cohort-cache` enabled.
