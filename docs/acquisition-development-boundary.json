@@ -2,7 +2,7 @@
   "schema": "acquisition-development-boundary/1",
   "scope": "Exact ownership paths. Presence describes only main_snapshot, not moving public main or the current PR #112 ref.",
   "disclosed_checkpoint": "https://github.com/mikeh-studio/nba-stats-desk/pull/112",
-  "main_snapshot": "070f213cca72339752256bc2fd4f1c743cf283fa",
+  "main_snapshot": "6ce2b298b9a4b04c5354a5ee03cf747117341dd2",
   "paths": [
     {
       "path": "app/agent/espn_dev_source.py",
