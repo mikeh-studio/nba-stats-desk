@@ -388,11 +388,16 @@ cold detail lock. Single-flight waiters remain bounded by the request deadline
 and in-memory cohort locks have separate short waits. Shadow comparisons and
 failures appear as bounded, request-local outcome codes.
 
-The all-flags 147-case corpus serves only eligible requests in its complete
-fixture variant. Its adversarial variants exercise facts; they do not establish
-serving behavior on corrupt or incomplete publications. Dedicated serving tests
+With all four flags enabled, only eligible requests in the complete variant of
+the [synthetic corpus](evaluation.md#ask-endpoint-regression-and-human-review)
+use the serving path. The adversarial variants exercise facts. Dedicated serving tests
 cover corruption, expiry, missing references, fallback, scope, and concurrency.
 Neither suite establishes live warehouse freshness or deployment health.
+
+The `invalid_plan` case expects HTTP 502 after injecting a malformed planner
+response. With `--deterministic-common`, the exact-match planner answers that
+question before the injection takes effect. This case fails in the all-flags
+run. Use the default controlled run to check rejection of the injected plan.
 
 
 ### Final review corrections

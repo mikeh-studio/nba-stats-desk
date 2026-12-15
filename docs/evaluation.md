@@ -322,13 +322,25 @@ status mapping. Missing or conflicting expectations stay unassessed, even when
 the observed response succeeds. Unknown actual outcomes and mixed transports
 remain visible in per-turn records and refusal diagnostics.
 
-The checked-in fictional corpus has 147 cases (123 distinct scenarios and 24
-paraphrases), 180 logical turns and 360 JSON/SSE requests. Explicit expectations
-divide those turns into 126 successes, 23 refusals, 14 clarifications, one expected
-transport error and 16 unassessed outcomes. These are expectation denominators,
-not a count of supported factual answers. A 147/147 contract pass includes all
-these categories; it does not establish 147 correct real-model answers. All cases
-remain pending human review. Regenerate corpus coverage when cases change.
+The synthetic corpus contains **153 cases** (129 distinct scenarios and 24
+paraphrases). A full run sends each of the **195 turns** through both JSON and
+SSE, for **390 HTTP requests**.
+
+| Expected outcome | Turns |
+| --- | ---: |
+| Success | 141 |
+| Refusal | 22 |
+| Clarification | 14 |
+| Transport error | 1 |
+| Unassessed | 17 |
+
+A passing case can include a required refusal or clarification. The 17
+unassessed turns have no single expected outcome and are excluded from
+outcome pass rates. All cases still await human review.
+
+When the fixtures change, run `python -m scripts.ask_eval.coverage` for the case
+and turn counts. Check `request_count` and `evaluation_summary.outcome_groups`
+in the full controlled run's `results.json` for the remaining totals.
 
 The supplementary dimensions report passed, failed, assessed and unassessed
 turns for asserted identity/scope, route, numeric values/units and outcomes.
