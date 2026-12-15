@@ -334,9 +334,9 @@ SSE, for **390 HTTP requests**.
 | Transport error | 1 |
 | Unassessed | 17 |
 
-A passing case can include a required refusal or clarification. The 17
-unassessed turns have no single expected outcome and are excluded from
-outcome pass rates. All cases still await human review.
+A passing case can include a required refusal, a clarification or an expected
+transport error. The 17 unassessed turns have no single expected outcome and
+are excluded from outcome pass rates. All cases still await human review.
 
 When the fixtures change, run `python -m scripts.ask_eval.coverage` for the case
 and turn counts. Check `request_count` and `evaluation_summary.outcome_groups`

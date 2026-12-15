@@ -394,10 +394,12 @@ use the serving path. The adversarial variants exercise facts. Dedicated serving
 cover corruption, expiry, missing references, fallback, scope, and concurrency.
 Neither suite establishes live warehouse freshness or deployment health.
 
-The `invalid_plan` case expects HTTP 502 after injecting a malformed planner
-response. With `--deterministic-common`, the exact-match planner answers that
-question before the injection takes effect. This case fails in the all-flags
-run. Use the default controlled run to check rejection of the injected plan.
+The `invalid_plan` case injects a planner response that proposes raw SQL and
+expects HTTP 502. With `--deterministic-common` alone or all four flags enabled,
+the exact-match planner answers the question before the injected response is
+used. The case fails because it receives a valid stats result. It passes in
+the default controlled run and with only `--serving-fixture`, `--formula-cache`
+and `--cohort-cache` enabled.
 
 
 ### Final review corrections
