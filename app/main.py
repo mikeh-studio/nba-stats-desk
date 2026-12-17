@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from collections.abc import MutableMapping
 from contextlib import asynccontextmanager
 from contextvars import copy_context
@@ -3112,6 +3113,56 @@ def analytics_metrics(q: str = ""):
     return {"metrics": dictionary(q)}
 
 
+_ANALYTICS_ARCHIVES: OrderedDict[tuple, tuple[float, Any, Any]] = OrderedDict()
+_ANALYTICS_ARCHIVES_LOCK = Lock()
+
+
+def _analytics_archive_evidence(settings: Settings, repo: Any, season: str) -> Any:
+    """Reuse validated archive evidence instead of revalidating every row per request.
+
+    Entries expire after AGENT_CACHE_TTL_SECONDS. In warehouse mode the key holds
+    the repository and its resolved source policy, the inputs that select the
+    governed warehouse, so a policy change starts a new entry. The warehouse's own
+    capture cache has the same lifetime, so a result can be at most two lifetimes
+    old. In snapshot mode the key includes the file's identity, so replacing the
+    file reloads it.
+    """
+    ttl = settings.agent_cache_ttl_seconds
+    if settings.research_snapshot_path:
+        info = os.stat(settings.research_snapshot_path)
+        anchor: Any = None
+        key: tuple = (
+            "snapshot",
+            settings.research_snapshot_path,
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            season,
+        )
+    else:
+        from app.agent.source_policy import get_source_policy
+
+        policy = get_source_policy(getattr(repo, "source_policy", None))
+        anchor = (repo, policy)
+        key = ("warehouse", id(repo), id(policy), season)
+    now = time.monotonic()
+    with _ANALYTICS_ARCHIVES_LOCK:
+        hit = _ANALYTICS_ARCHIVES.get(key)
+        if hit and now - hit[0] < ttl:
+            _ANALYTICS_ARCHIVES.move_to_end(key)
+            return hit[2]
+    evidence = load_research_evidence(settings, repo, season)
+    if ttl > 0:
+        with _ANALYTICS_ARCHIVES_LOCK:
+            # The anchor keeps the keyed objects alive so their ids cannot be reused.
+            _ANALYTICS_ARCHIVES[key] = (now, anchor, evidence)
+            _ANALYTICS_ARCHIVES.move_to_end(key)
+            while len(_ANALYTICS_ARCHIVES) > 4:
+                _ANALYTICS_ARCHIVES.popitem(last=False)
+    return evidence
+
+
 @app.post("/api/analytics/query")
 def analytics_query(
     payload: MetricRequest,
@@ -3177,7 +3228,7 @@ def analytics_query(
                 if settings.research_snapshot_path
                 else _warehouse_repository(settings)
             )
-            archives[scope.season] = load_research_evidence(
+            archives[scope.season] = _analytics_archive_evidence(
                 settings, repo, scope.season
             )
             from app.agent.source_policy import get_source_policy
@@ -3191,8 +3242,12 @@ def analytics_query(
             authorities[scope.season] = {"source": source}
         return archives[scope.season], lambda: None
 
+    from app.agent.formulas import formula_metadata_cache
+
     try:
-        result = execute(payload, resolve)
+        # Same opt-in formula cache as Ask. Without it, every row re-parses formulas.
+        with formula_metadata_cache(settings.ask_formula_cache_enabled):
+            result = execute(payload, resolve)
         for row in result["results"]:
             if "release_id" in row:
                 # The legacy release_id identifies the evidence snapshot on this API.

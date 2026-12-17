@@ -211,3 +211,102 @@ def test_empty_components_excluded_from_membership():
     row = execute(req, lambda s: (e, lambda: None))["results"][0]
     assert row["valid_digest"] != row["observed_digest"]
     assert row["valid_games"] == 2
+
+
+def test_archive_evidence_cache_reuses_validated_evidence(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app import main
+
+    loads = []
+
+    def load(settings, repo, season):
+        loads.append((repo, season))
+        return sample()
+
+    monkeypatch.setattr(main, "load_research_evidence", load)
+    monkeypatch.setattr(main, "_ANALYTICS_ARCHIVES", main.OrderedDict())
+    clock = [100.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    settings = SimpleNamespace(agent_cache_ttl_seconds=300, research_snapshot_path=None)
+    repo, other = object(), object()
+
+    first = main._analytics_archive_evidence(settings, repo, "2024-25")
+    assert main._analytics_archive_evidence(settings, repo, "2024-25") is first
+    assert len(loads) == 1
+    # Another season or repository is a separate entry.
+    main._analytics_archive_evidence(settings, repo, "2023-24")
+    main._analytics_archive_evidence(settings, other, "2024-25")
+    assert len(loads) == 3
+    # Entries expire with the agent cache lifetime.
+    clock[0] += 300
+    main._analytics_archive_evidence(settings, repo, "2024-25")
+    assert len(loads) == 4
+    # A zero lifetime disables reuse.
+    settings.agent_cache_ttl_seconds = 0
+    main._analytics_archive_evidence(settings, repo, "2024-25")
+    main._analytics_archive_evidence(settings, repo, "2024-25")
+    assert len(loads) == 6
+
+    # Snapshot mode reloads when the file is replaced.
+    settings.agent_cache_ttl_seconds = 300
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text("{}")
+    settings.research_snapshot_path = str(snapshot)
+    main._analytics_archive_evidence(settings, None, "2024-25")
+    main._analytics_archive_evidence(settings, None, "2024-25")
+    assert len(loads) == 7
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text('{"changed": true}')
+    replacement.replace(snapshot)
+    main._analytics_archive_evidence(settings, None, "2024-25")
+    assert len(loads) == 8
+
+
+def test_archive_evidence_cache_separates_source_policies(monkeypatch):
+    from types import SimpleNamespace
+
+    from app import main
+
+    loads = []
+    monkeypatch.setattr(
+        main, "load_research_evidence", lambda *a: loads.append(a) or sample()
+    )
+    monkeypatch.setattr(main, "_ANALYTICS_ARCHIVES", main.OrderedDict())
+    policies = iter([object(), object()])
+    import app.agent.source_policy as source_policy
+
+    monkeypatch.setattr(source_policy, "get_source_policy", lambda _: next(policies))
+    settings = SimpleNamespace(agent_cache_ttl_seconds=300, research_snapshot_path=None)
+    repo = object()
+    main._analytics_archive_evidence(settings, repo, "2024-25")
+    main._analytics_archive_evidence(settings, repo, "2024-25")
+    assert len(loads) == 2
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_query_uses_configured_formula_cache(monkeypatch, enabled):
+    from dataclasses import replace
+
+    import app.agent.analytics as analytics
+    from app import main
+    from app.agent.formulas import FORMULA_CACHE
+    from app.config import get_settings
+
+    seen = []
+    real = analytics.execute
+    monkeypatch.setattr(
+        analytics, "execute", lambda *a: seen.append(FORMULA_CACHE.get()) or real(*a)
+    )
+    monkeypatch.setattr(main, "_warehouse_repository", lambda *_: object())
+    monkeypatch.setattr(main, "load_research_evidence", lambda *_: sample())
+    main.app.dependency_overrides[get_settings] = lambda: replace(
+        get_settings(), ask_formula_cache_enabled=enabled
+    )
+    try:
+        body = dict(metric="ast_to", scope=dict(player_id=1, season="2024-25"))
+        r = TestClient(main.app).post("/api/analytics/query", json=body)
+    finally:
+        main.app.dependency_overrides.pop(get_settings, None)
+    assert r.json()["results"][0]["display"] == "6.000"
+    assert seen == [enabled]
