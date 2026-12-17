@@ -63,12 +63,18 @@ def table_function():
     return f"""CREATE OR REPLACE TABLE FUNCTION nba_analytics.player_metric(
   p_metric STRING,p_aggregation STRING,p_player INT64,p_season STRING,p_phase STRING,p_first DATE,p_last DATE)
 AS (
-WITH authority AS (
-  SELECT * FROM nba_analytics.release_status WHERE season=p_season AND season_type=p_phase
-  AND p_first<=p_last AND p_last<=data_through AND p_first>=coverage_start
+WITH phase_start AS (
+  SELECT season,season_type,release_id,MIN(game_date) first_game
+  FROM nba_analytics.fct_player_game WHERE season=p_season AND season_type=p_phase
+  GROUP BY season,season_type,release_id
+), authority AS (
+  SELECT s.* FROM nba_analytics.release_status s JOIN phase_start USING(season,season_type,release_id)
+  WHERE season=p_season AND season_type=p_phase
+  AND ((p_first IS NULL AND p_last IS NULL)
+    OR (p_first<=p_last AND p_last<=data_through AND p_first>=coverage_start AND p_first>=first_game))
 ), scoped AS (
-  SELECT f.* FROM nba_analytics.fct_player_game f JOIN authority USING(season,season_type,release_id)
-  WHERE player_id=p_player AND game_date BETWEEN p_first AND p_last
+  SELECT f.* FROM nba_analytics.fct_player_game f JOIN authority a USING(season,season_type,release_id)
+  WHERE player_id=p_player AND game_date BETWEEN COALESCE(p_first,a.coverage_start) AND COALESCE(p_last,a.data_through)
 ), computed AS (
 {sql}
 ), selected AS (
