@@ -1,4 +1,4 @@
-"""Single-process, opt-in workspace pilot. The agent gets one approved task."""
+"""Single-process, opt-in workspace pilot for owner-approved runs."""
 
 import hashlib
 import hmac
@@ -526,7 +526,7 @@ def delegate(task: Task, user: Owner):
 
 @router.post("/agent")
 def agent_task(task: Grant, user: Owner):
-    """The broker supplies the verified session. The tool accepts only its task token."""
+    """Run an approved plan under its owner's session using an expiring retry token."""
     return store.run(user, task.grant)
 
 

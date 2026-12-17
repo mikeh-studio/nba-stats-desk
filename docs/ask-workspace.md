@@ -1389,11 +1389,16 @@ snapshot's internal checksum. Use synthetic data for development. No warehouse
 jobs, live provider calls, execution credentials or shared metric writes.
 
 The signed-in owner confirms a title, a unique retry key and one typed plan
-at POST /api/workspaces/grants. Only the server broker may invoke the
-agent tool at POST /api/workspaces/agent, passing the opaque grant in JSON
-under that same verified session. Keep credentials out of prompts. No planner
-changes. A grant fixes one run for ten minutes at most. A repeated call returns
-the same run. A lost response or an unmarked server error preserves the
+at POST /api/workspaces/grants. The browser passes the returned grant in JSON
+to POST /api/workspaces/agent under the same verified session. The session
+authorizes workspace access. The grant is an expiring retry token for one
+fixed plan and run. It lasts at most ten minutes and cannot authenticate a
+caller on its own. The owner can still approve other tasks, fork workspaces
+and delete them. This pilot has no separate agent identity or server-only
+broker. Never give an agent the owner cookie or put credentials in prompts.
+Independent agent execution requires a separate authorization design.
+
+A repeated call returns the same run. A lost response or an unmarked server error preserves the
 retry key. A definitive failure before saving the run sends the
 X-Workspace-Task header with value failed. A repeat grant request for a
 failed key returns 409. Only a fresh user approval starts a new task.
