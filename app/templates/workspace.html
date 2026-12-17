@@ -1,0 +1,19 @@
+<details data-private-space>
+  <summary>Private analysis workspaces</summary>
+  <p class="meta">Local pilot · Session only · No warehouse writes. Results expire after 24 hours or sooner if source access ends. A server restart clears all work.</p>
+  <form>
+    <label>Title <input class="input" name="title" required maxlength="80" value="Shooting and ball security"></label>
+    <label>Player IDs, comma-separated <input class="input" name="players" value="201939" required></label>
+    <label>Archive seasons <input class="input" name="seasons" value="2025-26, 2024-25" required></label>
+    <label>Metric key <input class="input" name="metric" value="fg3_pct" required></label>
+    <label>Last appearances <input class="input" name="last" type="number" min="1" max="82" value="10" required></label>
+    <label><input type="checkbox" name="draft"> Include a draft called playmaking using assists divided by turnovers</label>
+    <label><input type="checkbox" name="allow" required> Allow a private workspace for this analysis</label>
+    <p class="meta">Regular season · Up to 10 rows · Read only the approved local snapshot.</p>
+    <button class="button">Run with agent</button>
+  </form>
+  <button class="button secondary" type="button" data-cancel hidden>Revoke task</button>
+  <p class="meta" role="status"></p>
+  <div data-report></div>
+  <div data-spaces></div>
+</details>

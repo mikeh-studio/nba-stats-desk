@@ -1376,3 +1376,43 @@ cutoff, and reports makes per game, total makes, and appearances. Qualification
 uses 65% of each team’s game count through that cutoff, rounded up.
 Historical seasons continue through the existing historical reader. A release
 without the capability cannot answer this leaderboard.
+
+## Private analysis workspaces (local pilot)
+
+The account dialog offers a separate opt-in workspace when NBA_WORKSPACES=local.
+Enable creation only with NBA_WORKSPACE_WRITES=1. Leave both unset on shared
+deployments. This pilot uses one server process, verified account cookies, an
+in-memory store and an independently approved historical semantic snapshot.
+Configure NBA_WORKSPACE_SNAPSHOT, the exact file digest NBA_WORKSPACE_SHA256
+and a timezone-aware NBA_WORKSPACE_UNTIL. Approval is separate from the
+snapshot's internal checksum. Use synthetic data for development. No warehouse
+jobs, live provider calls, execution credentials or shared metric writes.
+
+The signed-in owner confirms a title, a unique retry key and one typed plan
+at POST /api/workspaces/grants. Only the server broker may invoke the
+agent tool at POST /api/workspaces/agent, passing the opaque grant in JSON
+under that same verified session. Keep credentials out of prompts. No planner
+changes. A grant fixes one run for ten minutes at most. A repeated call returns
+the same run. Cancel with POST /api/workspaces/cancel and the grant.
+Cancellation prevents a running result from publishing and blocks agent retries.
+A completed owner copy remains until deleted or expired. Sign-in changes
+invalidate access. Every request requires X-Ask-Account. Mutations require
+the existing same-origin account controls.
+
+```json
+{"key":"example-001","title":"Season check","plan":{"players":[201939],"seasons":["2024-25","2025-26"],"last":10,"metric":"fg3_pct","draft":{"name":"playmaking","numerator":"ast","denominator":"tov"}}}
+```
+
+GET /api/workspaces lists recipes. GET or DELETE /api/workspaces/{id} opens
+or removes one. PATCH accepts a title. A refresh passes workspace in a new
+grant and records an immutable version. Use run_id to read an earlier version
+while authorized. POST suffixes /fork, /reproduce and /propose copy the latest
+run, verify its result hash or place a draft in the local review queue.
+Proposals never enter the shared catalog. Draft ratios pool complete inputs.
+A missing appearance window blocks the run. No more than ten rows, two
+concurrent runs per account and ten versions per workspace. The local
+calculation budget reserves 16 MiB per attempt against 2 GB per account
+per UTC day. Scratch results last up to 24 hours, recipes 30 days, with
+minute cleanup and immediate logical expiry. A restart clears all state.
+Do not enable a persistent or distributed adapter without separate isolation,
+revocation, orphan recovery and budget tests.

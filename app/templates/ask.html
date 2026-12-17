@@ -39,6 +39,7 @@
     <div data-account-user hidden>
       <p data-account-name></p>
       <p class="meta" data-account-email></p>
+      {% if workspaces_enabled %}{% include "workspace.html" %}{% endif %}
       <div class="ask-account-actions">
         <button class="button secondary" type="button" data-account-logout>Sign out</button>
         <button class="button subtle" type="button" data-account-logout-all>Sign out everywhere</button>
