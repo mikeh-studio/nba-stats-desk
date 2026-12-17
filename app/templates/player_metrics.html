@@ -3,6 +3,7 @@
   <form>
     <label>Metric <input class="input" type="search" name="metric" required list="metric-options" placeholder="Search by name or alias" autocomplete="off"></label>
     <datalist id="metric-options"></datalist>
+    <label hidden data-aggregation>Aggregation <select class="input" name="aggregation" disabled></select></label>
     <label>Season <select class="input" name="season">{% for value in available_seasons %}<option>{{ value }}</option>{% endfor %}</select></label>
     <p class="meta">This is a separate query against the selected archive or active release. Profile filters do not carry over.</p>
     <label>Phase <select class="input" name="phase"><option>Regular Season</option><option>Playoffs</option></select></label>
