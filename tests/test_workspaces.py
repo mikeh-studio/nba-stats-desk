@@ -66,7 +66,9 @@ def pilot(tmp_path, monkeypatch):
     )
 
     def call(url="", body=None, uid="alice", method=None, cookie=None):
-        headers = auth(uid) if uid else {}
+        headers = auth(uid or "alice")
+        if uid is None:
+            headers.pop("Cookie")
         if cookie:
             headers["Cookie"] = f"{accounts.SESSION_COOKIE}={cookie}"
         return client.request(
@@ -98,6 +100,9 @@ def test_delegation_lifecycle_and_isolation(pilot, monkeypatch):
     assert pilot("/grants", task()).json() == ticket
     assert pilot("/grants", {**task(), "title": "Conflict"}).status_code == 409
     body = {"grant": ticket["grant"]}
+    # The retry token cannot authenticate a caller or change the approved plan.
+    assert pilot("/agent", body, uid=None).status_code == 401
+    assert pilot("/agent", {**body, "plan": task()["plan"]}).status_code == 422
     assert pilot("/agent", body, uid="bob").status_code == 404
     assert pilot("/agent", body, cookie="alice-new").status_code == 404
     result = pilot("/agent", body)

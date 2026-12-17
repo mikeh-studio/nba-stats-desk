@@ -101,7 +101,12 @@ def test_typed_query_and_discovery(monkeypatch):
     ] == ["summary", "compare"]
     body = dict(metric="ast_to", scope=dict(player_id=1, season="2024-25"))
     r = client.post("/api/analytics/query", json=body)
-    assert r.json()["results"][0]["display"] == "6.000"
+    row = r.json()["results"][0]
+    assert row["display"] == "6.000"
+    assert row["release_id"] == "pinned"
+    assert row["authority"] == dict(
+        source="gold_warehouse", snapshot_id="pinned", uses_archive_release_status=False
+    )
     assert r.headers["cache-control"] == "no-store"
     assert (
         client.post(
@@ -180,7 +185,10 @@ def test_current_release_rechecks_active_pointer_and_dates(monkeypatch):
 
     assert query()["results"][0]["reason"] == "explicit_window_required"
     body["scope"].update(first=day, last=day)
-    assert query()["results"][0]["display"] == "4.000"
+    active = query()["results"][0]
+    assert active["display"] == "4.000"
+    assert active["authority"]["publication_id"] == "one"
+    assert active["authority"]["source"] == "player_publication"
     assert query() == dict(status="unavailable", reason="authority_changed")
     assert query()["status"] == "unavailable"
 

@@ -677,8 +677,18 @@ selector must cover that full phase. Before sealing, verify that no earlier
 appearances were dropped. Requests starting earlier are withheld. To select
 all covered games, omit both API dates or pass two SQL NULLs. The player
 explorer offers totals and averages where the definition permits both. The active season requires
-an explicit date window inside a verified player publication and a final authority check. The archive path
-uses the same governed research loader as the app.
+an explicit date window inside a verified player publication and a final authority check. The historical API uses the app's research loader. Each result with evidence
+names its source in `authority.source` (normally `gold_warehouse`, or
+`research_snapshot` or `retained_local_review` when configured). The active
+season reports `player_publication` and its publication ID. The API's legacy
+`release_id` is the evidence snapshot ID, also in `authority.snapshot_id`.
+
+Only the SQL function follows `nba_analytics.release_status`. Its release ID
+belongs to the sealed archive. Revoking that release disables SQL results
+independently of the app. API rows report `uses_archive_release_status: false`
+inside `authority`. Coverage and values can differ. Use the SQL function for
+sealed-release requirements and withdraw app evidence separately. Compare
+values across surfaces only after matching their inputs and coverage.
 
 ```json
 {"metric":"ast_to","scope":{"player_id":201939,"season":"2025-26","phase":"Regular Season"}}
@@ -723,6 +733,13 @@ matching `app.agent.shots.Archive` with NBA_SHOT_ARCHIVE_PATH,
 NBA_SHOT_ARCHIVE_SHA256 and a timezone-aware NBA_SHOT_ARCHIVE_UNTIL.
 Leave them unset unless the exact digest has distribution approval. Restrict
 write access to the operator. Remove the pin or file to withdraw access.
+Use immutable regular files on a local filesystem with reliable change metadata.
+Each server process admits one shot query at a time across Ask and the API.
+A concurrent request gets `shot_archive_busy` and can retry. The reader keeps
+one verified parse keyed by path, approval digest, device, inode, size and
+nanosecond modification and change times. It checks this identity and approval
+expiry again before returning. Each query validates current appearance evidence.
+Only identical membership values can reuse the last computed digest.
 The release must cover the season and phase through the matching appearance
 snapshot cutoff. Never infer corner location from season aggregates.
 Regulation clocks use remaining milliseconds within a period. Overtime periods
