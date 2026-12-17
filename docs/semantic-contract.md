@@ -682,10 +682,15 @@ names its source in `authority.source` (normally `gold_warehouse`, or
 `research_snapshot` or `retained_local_review` when configured). The active
 season reports `player_publication` and its publication ID. The API's legacy
 `release_id` is the evidence snapshot ID, also in `authority.snapshot_id`.
-The API reuses validated historical evidence for `AGENT_CACHE_TTL_SECONDS`.
-A changed source policy or a replaced snapshot file starts a new entry. Because
-the warehouse capture cache has the same lifetime, evidence can be up to two
-lifetimes old. The endpoint applies `ASK_FORMULA_CACHE_ENABLED` like Ask does.
+With rich historical serving enabled, each API request goes through the
+serving reader to check the current reference and approval expiry. The API
+cache cannot extend a publication's lifetime. Plain warehouse results can
+be up to two `AGENT_CACHE_TTL_SECONDS` intervals old across the capture and
+API caches. A changed source policy starts a new entry. Snapshot keys include
+device, inode, size, modification time and change time. A file change during
+loading prevents caching that result. Prefer atomic file replacement.
+Cache hits skip capture or file decoding. Query validation still runs.
+The endpoint applies `ASK_FORMULA_CACHE_ENABLED` like Ask does.
 
 Only the SQL function follows `nba_analytics.release_status`. Its release ID
 belongs to the sealed archive. Revoking that release disables SQL results

@@ -3140,30 +3140,31 @@ _ANALYTICS_ARCHIVES: OrderedDict[tuple, tuple[float, Any, Any]] = OrderedDict()
 _ANALYTICS_ARCHIVES_LOCK = Lock()
 
 
-def _analytics_archive_evidence(settings: Settings, repo: Any, season: str) -> Any:
-    """Reuse validated archive evidence instead of revalidating every row per request.
+def _analytics_snapshot_identity(path: str) -> tuple[int, ...]:
+    info = os.stat(path)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
-    Entries expire after AGENT_CACHE_TTL_SECONDS. In warehouse mode the key holds
-    the repository and its resolved source policy, the inputs that select the
-    governed warehouse, so a policy change starts a new entry. The warehouse's own
-    capture cache has the same lifetime, so a result can be at most two lifetimes
-    old. In snapshot mode the key includes the file's identity, so replacing the
-    file reloads it.
+
+def _analytics_archive_evidence(settings: Settings, repo: Any, season: str) -> Any:
+    """Reuse snapshot decoding and warehouse capture validation for plain archives.
+
+    The query still validates its selected evidence. A rich serving reference
+    controls both publication selection and expiry, including when it currently
+    routes to ordinary facts. Only the serving layer may cache that decision.
     """
     ttl = settings.agent_cache_ttl_seconds
-    if settings.research_snapshot_path:
-        info = os.stat(settings.research_snapshot_path)
+    path = settings.research_snapshot_path
+    if path:
+        identity = _analytics_snapshot_identity(path)
         anchor: Any = None
-        key: tuple = (
-            "snapshot",
-            settings.research_snapshot_path,
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            season,
-        )
+        key: tuple = ("snapshot", path, identity, season)
     else:
+        if (
+            getattr(settings, "ask_serving_mode", "off") == "serve"
+            and "rich" in settings.ask_serving_families
+        ):
+            return load_research_evidence(settings, repo, season)
+
         from app.agent.source_policy import get_source_policy
 
         policy = get_source_policy(getattr(repo, "source_policy", None))
@@ -3176,6 +3177,10 @@ def _analytics_archive_evidence(settings: Settings, repo: Any, season: str) -> A
             _ANALYTICS_ARCHIVES.move_to_end(key)
             return hit[2]
     evidence = load_research_evidence(settings, repo, season)
+    if path and _analytics_snapshot_identity(path) != identity:
+        from app.agent.semantics import SemanticError
+
+        raise SemanticError("authority_changed", "Snapshot changed during load")
     if ttl > 0:
         with _ANALYTICS_ARCHIVES_LOCK:
             # The anchor keeps the keyed objects alive so their ids cannot be reused.

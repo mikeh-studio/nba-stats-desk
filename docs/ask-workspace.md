@@ -1388,11 +1388,16 @@ and a timezone-aware NBA_WORKSPACE_UNTIL. Approval is separate from the
 snapshot's internal checksum. Use synthetic data for development. No warehouse
 jobs, live provider calls, execution credentials or shared metric writes.
 
-The pilot stays disabled, and logs why at startup, when WEB_CONCURRENCY is
-above 1 or the host sets K_SERVICE or DYNO. Those deployments can run several
-processes, each with its own store. Every request rechecks the approved digest
-and expiry. The snapshot is hashed and parsed once per file version, identified
-by device, inode, size and change times. Replacing the file forces a new check.
+Run the local pilot in one standalone process. It disables itself in spawned
+workers (including Uvicorn `--workers 2` and reload subprocesses), when
+WEB_CONCURRENCY exceeds one or is malformed, or when K_SERVICE or DYNO is set.
+Startup logs the reason. Other multi-instance deployments remain unsupported.
+
+Concurrent runs share one snapshot verification. Each reader checks approval
+and expiry after waiting and again before returning. A changed pin, device,
+inode, size or change timestamp forces verification. The run's `bytes_read`
+counts snapshot file reads for execution and its final check. Cache hits
+add zero bytes. The per-attempt quota reservation remains unchanged.
 
 The signed-in owner confirms a title, a unique retry key and one typed plan
 at POST /api/workspaces/grants. The browser passes the returned grant in JSON
