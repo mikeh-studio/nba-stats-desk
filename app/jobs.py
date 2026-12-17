@@ -497,6 +497,41 @@ def require_local(request):
         )
 
 
+def release_health(directory, now):
+    """Only expose a bounded projection of the local operator probe."""
+    path = directory / "release-health.json"
+    if not path.exists():
+        return None
+    try:
+        from datetime import date
+
+        probe = read_json(path, 65536)
+        if probe["status"] not in ("healthy", "expires_soon", "expired"):
+            raise ValueError()
+        checked = datetime.fromisoformat(probe["checked_at"])
+        expires = datetime.fromisoformat(probe["expires_at"])
+        through = date.fromisoformat(probe["data_through"])
+        remaining = expires - now
+        if remaining <= timedelta(0) or probe["status"] == "expired":
+            state = "expired"
+        elif not timedelta(0) <= now - checked <= timedelta(minutes=30):
+            state = "stale probe"
+        elif remaining <= timedelta(hours=12):
+            state = "urgent"
+        elif remaining <= timedelta(hours=48):
+            state = "warning"
+        else:
+            state = "healthy"
+        return dict(
+            state=state,
+            checked_at=checked.isoformat(),
+            expires_at=expires.isoformat(),
+            data_through=through.isoformat(),
+        )
+    except (KeyError, OSError, ValueError, TypeError, OverflowError):
+        return {"state": "unavailable"}
+
+
 def create_jobs_app(
     state_dir, *, scheduler=scheduler_state, also_state_dirs=(), snapshot_root=None
 ):
@@ -533,6 +568,9 @@ def create_jobs_app(
     @app.get("/api/jobs")
     def jobs():
         result = snapshot(directory, scheduler)
+        health = release_health(directory, datetime.now(UTC))
+        if health is not None:
+            result["release_health"] = health
         result["jobs"] = [
             result["job"],
             *[snapshot(p, scheduler)["job"] for p in directories[1:]],

@@ -19,7 +19,12 @@ from zoneinfo import ZoneInfo
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from app.serving.weekly_profile import BOUND_THREES_PROFILE, profile_for, weekly_scope
+from app.serving.weekly_profile import (
+    BOUND_THREES_PROFILE,
+    RANKED_THREES_PROFILE,
+    profile_for,
+    weekly_scope,
+)
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "publication"
 PROFILE = json.loads((CONTRACTS / "core-stats-v1.json").read_text())
@@ -71,12 +76,17 @@ def allocation_key(manifest):
         {
             "profile_digest": digest(profile_for(manifest)),
             **(
+                {"three_point_ranking_sha256": manifest["three_point_ranking_sha256"]}
+                if manifest["profile"] == RANKED_THREES_PROFILE
+                else {}
+            ),
+            **(
                 {
                     "three_point_certificate_sha256": manifest[
                         "three_point_certificate_sha256"
                     ]
                 }
-                if manifest["profile"] == BOUND_THREES_PROFILE
+                if manifest["profile"] in {BOUND_THREES_PROFILE, RANKED_THREES_PROFILE}
                 else {}
             ),
             **{
@@ -143,9 +153,19 @@ def validate_manifest(manifest):
     """Reject inconsistent declarations; this does not authenticate evidence."""
     profile = profile_for(manifest)
     schema_check("manifest", manifest)
+    if manifest["profile"] == RANKED_THREES_PROFILE:
+        require(
+            manifest["scope"]["provider"] == "espn",
+            "ranking requires certified provider",
+        )
+    require(
+        ("three_point_ranking_sha256" in manifest)
+        == (manifest["profile"] == RANKED_THREES_PROFILE),
+        "ranking digest differs from publication profile",
+    )
     require(
         ("three_point_certificate_sha256" in manifest)
-        == (manifest["profile"] == BOUND_THREES_PROFILE),
+        == (manifest["profile"] in {BOUND_THREES_PROFILE, RANKED_THREES_PROFILE}),
         "coverage certificate differs from publication profile",
     )
     if manifest["version"] == "publication-manifest/2":
@@ -516,6 +536,10 @@ def public_status(manifest, now):
         else "publication-status/1",
         freshness=state,
     )
+    if manifest["profile"] != RANKED_THREES_PROFILE:
+        result["capabilities"] = [
+            c for c in result["capabilities"] if c != "ask_three_point_leaders"
+        ]
     schema_check("status", result)
     return result
 

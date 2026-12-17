@@ -10,8 +10,9 @@
       "pattern": "^pub_[0-9a-f]{16}$"
     },
     "profile": {
-      "enum": ["core_stats_weekly_v1", "core_stats_weekly_3pm_v1", "core_stats_weekly_3pm_v2"]
+      "enum": ["core_stats_weekly_v1", "core_stats_weekly_3pm_v1", "core_stats_weekly_3pm_v2", "core_stats_weekly_3pm_v3"]
     },
+    "three_point_ranking_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "three_point_certificate_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

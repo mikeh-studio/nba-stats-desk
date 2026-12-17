@@ -435,3 +435,43 @@ def test_snapshot_records_show_failure_and_previous_success(directory, tmp_path)
     assert result["scheduler"]["loaded"] is None
     assert result["history"][1]["snapshot_id"] == sid
     assert result["freshness"]["state"] == "unavailable"
+
+
+def test_release_probe_expires_and_redacts(tmp_path):
+    from datetime import timedelta
+
+    from app.jobs import release_health
+
+    assert release_health(tmp_path, NOW) is None
+    payload = dict(
+        checked_at=NOW.isoformat(),
+        expires_at=(NOW + timedelta(hours=2)).isoformat(),
+        status="healthy",
+        data_through="2026-10-26",
+        secret="hide-me",
+    )
+    save(tmp_path, "release-health.json", payload)
+    assert release_health(tmp_path, NOW)["state"] == "urgent"
+    assert "hide-me" not in str(release_health(tmp_path, NOW))
+    assert release_health(tmp_path, NOW + timedelta(hours=1))["state"] == "stale probe"
+    assert release_health(tmp_path, NOW + timedelta(hours=2))["state"] == "expired"
+    save(tmp_path, "release-health.json", {})
+    assert release_health(tmp_path, NOW) == dict(state="unavailable")
+
+
+def test_local_warning_is_independent_of_probe_cli_window(tmp_path):
+    from datetime import timedelta
+
+    from app.jobs import release_health
+
+    save(
+        tmp_path,
+        "release-health.json",
+        dict(
+            checked_at=NOW.isoformat(),
+            expires_at=(NOW + timedelta(hours=60)).isoformat(),
+            status="expires_soon",
+            data_through="2026-10-26",
+        ),
+    )
+    assert release_health(tmp_path, NOW)["state"] == "healthy"

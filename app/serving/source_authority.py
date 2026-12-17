@@ -246,9 +246,26 @@ class SourceAuthority:
             raise ValueError("production scope outside operator policy")
         if manifest["publication_id"] in registry["revoked_publications"]:
             raise ValueError("production publication revoked")
+        revocations = registry.get("revoked_dependencies")
+        if not isinstance(revocations, list) or any(
+            not isinstance(item, str) or not re.fullmatch(r"[a-f0-9]{64}", item)
+            for item in revocations
+        ):
+            raise ValueError("invalid revoked dependencies")
         inputs = {r["role"]: r for r in manifest["inputs"]}
-        if inputs["source_authority"]["digest"] != self.policy_digest or any(
-            i["digest"] in registry["revoked_dependencies"] for i in inputs.values()
+        if inputs["source_authority"]["digest"] != self.policy_digest or bool(
+            set(revocations)
+            & (
+                {i["digest"] for i in manifest["inputs"]}
+                | {
+                    manifest[k]
+                    for k in (
+                        "three_point_certificate_sha256",
+                        "three_point_ranking_sha256",
+                    )
+                    if k in manifest
+                }
+            )
         ):
             raise ValueError("production dependency authority differs")
         validation = registry["validated_releases"].get(manifest["publication_id"])

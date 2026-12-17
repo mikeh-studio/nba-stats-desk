@@ -166,6 +166,18 @@ function history() {
 }
 function render(payload) {
   lastPayload = payload;
+  const banner = $("release-health");
+  const release = payload.release_health;
+  if (banner) {
+    banner.hidden = !release;
+    banner.textContent = release ? [
+      "Release check · " + release.state,
+      release.data_through && "Data through " + day(release.data_through),
+      release.expires_at && "Earliest expiry " + stamp(release.expires_at),
+      release.checked_at && "Checked " + stamp(release.checked_at),
+      release.state !== "healthy" && "Review release and source authority before serving."
+    ].filter(Boolean).join(" · ") : "";
+  }
   const jobs = payload.jobs || [payload.job];
   const chosen = $("job-select").value;
   data = jobs.find((job) => job.id === chosen) || payload.job;

@@ -1711,3 +1711,31 @@ def test_leaderboard_certificate_is_part_of_release_identity(production):
     missing["manifest"]["profile"] = BOUND_THREES_PROFILE
     with pytest.raises(ValueError, match="certificate"):
         validate_binding(missing["binding"], missing["manifest"])
+
+
+def test_ranked_receipt_binds_provider_and_allocation(production):
+    from app.serving.publication_contract import allocation_key, validate_manifest
+    from app.serving.weekly_profile import RANKED_THREES_PROFILE
+
+    manifest = dict(
+        production.envelope["manifest"],
+        profile=RANKED_THREES_PROFILE,
+        three_point_certificate_sha256="a" * 64,
+        three_point_ranking_sha256="b" * 64,
+    )
+    assert allocation_key(manifest) != allocation_key(
+        dict(manifest, three_point_ranking_sha256="c" * 64)
+    )
+    with pytest.raises(ValueError, match="certified provider"):
+        validate_manifest(
+            dict(manifest, scope=dict(manifest["scope"], provider="nba_api"))
+        )
+
+
+@pytest.mark.parametrize("bad", ["a" * 64, ["not-a-hash"], None, [None]])
+def test_malformed_dependencies_cannot_authorize_serving(production, bad):
+    p = production
+    p.registry["revoked_dependencies"] = bad
+    p.registry_path.write_text(json.dumps(p.registry))
+    with pytest.raises(ValueError, match="release authority"):
+        p.authority.verify_release(p.envelope["manifest"], p.envelope["binding"])
