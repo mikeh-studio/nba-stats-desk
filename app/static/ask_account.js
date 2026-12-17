@@ -1,3 +1,4 @@
+import { privateSpaces } from "./workspaces.js";
 import {createFollowing} from "./following.js";
 import {clearMetricDrawer} from "./metric_drawer.js";
 
@@ -43,6 +44,7 @@ async function accountRequest(path, {method = "GET", body, uid, timeout = 15000}
     const failure = await response.json().catch(() => null);
     throw Object.assign(new Error("Account request failed"), {
       status: response.status,
+      taskFailed: response.headers.get("X-Workspace-Task") === "failed",
       detail: failure?.detail,
     });
   }
@@ -72,6 +74,7 @@ export function createAskAccount(onChange = () => {}) {
   let googleReady = null;
   let channel = null;
 
+  const clearSpaces = privateSpaces(dialog?.querySelector("[data-private-space]"), savedRequest);
   const following = createFollowing((path, options) =>
     accountRequest(path, {...options, uid: state.user.uid}), refresh);
 
@@ -90,6 +93,7 @@ export function createAskAccount(onChange = () => {}) {
   }
 
   function suspendWorkspace(showRetry) {
+    clearSpaces();
     following.setAccount(null);
     if (!root) return;
     clearMetricDrawer();
@@ -104,6 +108,7 @@ export function createAskAccount(onChange = () => {}) {
     const previousScope = state?.user?.uid ?? (state ? "@guest" : null);
     const currentScope = next?.user?.uid ?? (next ? "@guest" : null);
     const availabilityChanged = state?.enabled !== next?.enabled;
+    if (previousScope !== currentScope) clearSpaces();
     state = next;
     following.setAccount(next);
     if (!mutation && previousScope !== currentScope && dialog?.open) cancelDialog();
@@ -273,7 +278,9 @@ export function createAskAccount(onChange = () => {}) {
     try {
       return await accountRequest(path, {...options, uid});
     } catch (error) {
-      if (uid === state?.user?.uid && (error.status === 401 || error.status === 409)) {
+      const workspaceConflict = path.startsWith("/api/workspaces") &&
+        error.status === 409 && !error.detail?.startsWith("Your signed-in account changed");
+      if (uid === state?.user?.uid && !workspaceConflict && (error.status === 401 || error.status === 409)) {
         // A Save resumed from the login response can also race another tab.
         applyState(null);
         if (mutation) refreshAfterMutation = true;
@@ -288,6 +295,7 @@ export function createAskAccount(onChange = () => {}) {
   logoutButton?.addEventListener("click", () => signOut(false));
   logoutAll?.addEventListener("click", () => signOut(true));
   dialog?.addEventListener("close", () => {
+    clearSpaces();
     if (!dialog.open) {
       dialogVersion += 1;
       pending = null;

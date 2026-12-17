@@ -40,7 +40,7 @@ from pydantic import BaseModel, Field, StrictInt, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import accounts
+from app import accounts, workspaces
 from app.agent.account_usage import account_usage_scope
 from app.agent.analytics import MetricRequest
 from app.agent.capacity import CapacityExceeded, Delivery, admission
@@ -115,7 +115,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261217-player-metrics"
+STATIC_VERSION = "20261217-private-workspaces"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -416,11 +416,33 @@ async def _lifespan(application: FastAPI):
     get_provider(settings)
     _configure_weekly_snapshot(application)
     _start_cache_prewarm()
-    yield
+    if not workspaces.enabled():
+        if os.getenv("NBA_WORKSPACES") == "local":
+            logging.getLogger(__name__).warning(
+                "Private workspaces stay disabled: %s. The pilot keeps state "
+                "in one process.",
+                workspaces.shared_deployment_reason(),
+            )
+        yield
+        return
+    import asyncio
+
+    async def reap():
+        while True:
+            await asyncio.sleep(60)
+            await asyncio.to_thread(workspaces.cleanup)
+
+    job = asyncio.create_task(reap())
+    try:
+        yield
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
 
 
 app = FastAPI(title="NBA Stats Desk Public API", version="1.0.0", lifespan=_lifespan)
 app.include_router(accounts.router)
+app.include_router(workspaces.router)
 app.mount(
     "/static",
     CacheControlledStaticFiles(directory=str(BASE_DIR / "static")),
@@ -2570,6 +2592,7 @@ def ask_page(
             request.app.state, "production_publication_enabled", False
         ),
         "tracking_cap": TRACKING_CAP,
+        "workspaces_enabled": workspaces.enabled(),
         "ask_claim_enforcement": settings.ask_claim_enforcement,
         "ask_local_espn_dev": settings.ask_local_espn_dev,
         "agent_enabled": settings.openai_agent_enabled,
