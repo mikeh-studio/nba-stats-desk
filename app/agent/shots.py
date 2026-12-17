@@ -123,6 +123,11 @@ def player_result(evidence, archive, pid):
     require(
         set(games) == set(facts)
         and len(games) == len(archive.games)
+        and all(
+            games[gid].game_date == str(row["game_date"])
+            for gid, players in facts.items()
+            for row in players.values()
+        )
         and len(appearances) >= 10
     )
     chosen = sorted(appearances, reverse=True)[:10]

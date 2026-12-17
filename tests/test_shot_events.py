@@ -155,6 +155,78 @@ def test_corrections_missing_games_and_wrong_shooter():
             run(altered)
 
 
+@pytest.mark.parametrize(
+    "change", ["missing", "duplicate", "extra", "wrong_date", "corrupt_make"]
+)
+def test_outside_window_inventory(change):
+    w, data = sample()
+    games = data["games"]
+    if change == "missing":
+        games.pop(0)
+    elif change == "duplicate":
+        games.append(deepcopy(games[0]))
+    elif change == "extra":
+        games.append(dict(games[0], game_id="012"))
+    elif change == "wrong_date":
+        games[0]["game_date"] = "2025-01-02"
+    else:
+        games[0]["shots"][0]["made"] = False
+
+    def run():
+        return player_result(w.load([SEASON])[1], Archive.model_validate(data), 1)
+
+    if change == "corrupt_make":
+        assert run()["status"] == "ok"
+    else:
+        with pytest.raises(SemanticError):
+            run()
+
+
+def test_phase_inventory_sql():
+    import sqlite3
+    from pathlib import Path
+
+    w, data = sample()
+    db = sqlite3.connect(":memory:")
+    db.execute("attach ':memory:' as nba_archive")
+    db.executescript("""
+        create table verified as select '2024-25' season,'Regular Season' season_type,'facts' release_id,'shots' event_release;
+        create table actual as select *, '' game_id,'' game_date from verified where 0;
+        create table nba_archive.shot_games as select *,1 reconciled from actual;
+    """)
+    for g in data["games"]:
+        db.execute(
+            "insert into actual select *,?,? from verified",
+            (g["game_id"], g["game_date"]),
+        )
+    db.execute("insert into nba_archive.shot_games select *,1 from actual")
+    db.execute("insert into actual select * from actual")  # multiple players per game
+    body = Path("dbt/models/analytics/shot_coverage.sql").read_text()
+    fragment = body.split("), supplied as (", 1)[1].split("), events as (", 1)[0]
+    sql = (
+        "with supplied as ("
+        + fragment.replace("except distinct", "except").replace("`", "")
+        + ") select count(*) from inventory"
+    )
+    assert db.execute(sql).fetchone() == (11,)
+    for mutation in [
+        "delete from nba_archive.shot_games where game_id='001'",
+        "insert into nba_archive.shot_games select * from nba_archive.shot_games where game_id='001'",
+        "insert into nba_archive.shot_games select *, '012','2025-01-11',1 from verified",
+        "update nba_archive.shot_games set game_date='2025-01-02' where game_id='001'",
+    ]:
+        db.execute("savepoint base")
+        db.execute(mutation)
+        assert db.execute(sql).fetchone() == (0,)
+        db.execute("rollback to base")
+    # Matching pairs alone must not legitimize two dates for one game.
+    db.execute("insert into actual select *, '001','2025-01-02' from verified")
+    db.execute(
+        "insert into nba_archive.shot_games select *, '001','2025-01-02',1 from verified"
+    )
+    assert db.execute(sql).fetchone() == (0,)
+
+
 def test_sql_window_and_coverage_match():
     import sqlite3
     from pathlib import Path

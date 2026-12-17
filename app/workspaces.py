@@ -308,6 +308,11 @@ class Store:
                 if task.key == g["task"].key:
                     check(task == g["task"], 409, "Retry payload changed")
                     check(g["state"] != "cancelled")
+                    check(
+                        g["state"] != "failed",
+                        409,
+                        "Task failed. Submit a new approval to retry.",
+                    )
                     return self.ticket(g)
             check(
                 sum(g["quota"] == user.quota_id for g in self.grants.values()) < 20
@@ -425,16 +430,30 @@ class Store:
                     bytes_read=len(raw),
                     changed=None
                     if not previous
-                    else previous["hash"] != fingerprint(data),
+                    else previous["source"] != digest
+                    or previous["hash"] != fingerprint(data),
                 )
                 w["runs"].append(run)
                 g["state"] = "complete"
                 self.event(w, "run")
                 return self.view(w, run)
-        except Exception:
+        except Exception as exc:
             with self.lock:
                 if g["state"] == "running":
                     g["state"] = "failed"
+                    # Only a definitive pre-commit failure can release the
+                    # browser's retry key. A lost response keeps the same key.
+                    if isinstance(exc, HTTPException):
+                        exc.headers = {
+                            **(exc.headers or {}),
+                            "X-Workspace-Task": "failed",
+                        }
+                    else:
+                        raise HTTPException(
+                            503,
+                            "Task failed. Submit a new approval to retry.",
+                            headers={"X-Workspace-Task": "failed"},
+                        ) from exc
             raise
         finally:
             with self.lock:

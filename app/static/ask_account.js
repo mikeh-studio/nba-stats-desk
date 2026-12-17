@@ -44,6 +44,7 @@ async function accountRequest(path, {method = "GET", body, uid, timeout = 15000}
     const failure = await response.json().catch(() => null);
     throw Object.assign(new Error("Account request failed"), {
       status: response.status,
+      taskFailed: response.headers.get("X-Workspace-Task") === "failed",
       detail: failure?.detail,
     });
   }

@@ -57,7 +57,7 @@ export function privateSpaces(root, request) {
           const definition = artifact.definitions.find(m => m.key === row.metric);
           const formula = definition.denominator ? definition.numerator + " / (" + definition.denominator + ")" : definition.numerator;
           const value = row.display_value == null ? "Unavailable" : row.display_value.toFixed(definition.decimals ?? 1) + (definition.unit === "ratio" ? "%" : "");
-          add(report, "p", [row.player, row.season, row.metric, formula, value, row.valid_games + "/" + row.observed_games + " games", "Through " + row.through].join(" · "));
+          add(report, "p", [row.player, row.season, row.metric, row.aggregation, formula, value, row.valid_games + "/" + row.observed_games + " games", "Through " + row.through].join(" · "));
           if (definition.unit === "ratio" && row.display_value != null && row.display_value >= 0 && row.display_value <= 100) {
             const bar = document.createElement("meter");
             bar.max = 100;
@@ -116,7 +116,9 @@ export function privateSpaces(root, request) {
       if (task === pending) pending = null;
       return saved;
     } catch (e) {
-      if (task === pending && e.status && e.status < 500 && e.detail !== "Run already started") pending = null;
+      if (task === pending && (e.taskFailed || (e.status && e.status < 500 && e.detail !== "Run already started"))) {
+        pending = null;
+      }
       throw e;
     } finally { if (grant === active) cancel.hidden = true; }
   }

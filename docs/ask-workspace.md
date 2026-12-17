@@ -1393,7 +1393,11 @@ at POST /api/workspaces/grants. Only the server broker may invoke the
 agent tool at POST /api/workspaces/agent, passing the opaque grant in JSON
 under that same verified session. Keep credentials out of prompts. No planner
 changes. A grant fixes one run for ten minutes at most. A repeated call returns
-the same run. Cancel with POST /api/workspaces/cancel and the grant.
+the same run. A lost response or an unmarked server error preserves the
+retry key. A definitive failure before saving the run sends the
+X-Workspace-Task header with value failed. A repeat grant request for a
+failed key returns 409. Only a fresh user approval starts a new task.
+Cancel with POST /api/workspaces/cancel and the grant.
 Cancellation prevents a running result from publishing and blocks agent retries.
 A completed owner copy remains until deleted or expired. Sign-in changes
 invalidate access. Every request requires X-Ask-Account. Mutations require

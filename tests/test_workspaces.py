@@ -220,12 +220,21 @@ def test_failed_retry_does_not_report_in_progress(pilot, monkeypatch):
     def outage(_):
         raise HTTPException(503, "Temporary outage")
 
+    original = ws.Principal.recheck
     monkeypatch.setattr(ws.Principal, "recheck", outage)
     key = {"grant": ticket["grant"]}
-    assert pilot("/agent", key).status_code == 503
+    failure = pilot("/agent", key)
+    assert (
+        failure.status_code == 503 and failure.headers["X-Workspace-Task"] == "failed"
+    )
+    assert pilot("/grants", task()).status_code == 409
     failed = pilot("/agent", key)
     assert failed.status_code == 409 and "failed" in failed.json()["detail"]
     assert not ws.store.running and not ws.store.spaces
+    monkeypatch.setattr(ws.Principal, "recheck", original)
+    new = pilot("/grants", task("request-02")).json()
+    assert pilot("/agent", {"grant": new["grant"]}).status_code == 200
+    assert len(ws.store.spaces) == 1
 
 
 def test_cookie_rotation_does_not_reset_account_quota(pilot):
