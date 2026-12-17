@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.clock import utc_timestamp
 from app.agent.payload import answer_payload
 from app.agent.semantics import SemanticError, resolve_entity
 from app.seasons import DEFAULT_SEASON, SEASONS
@@ -80,10 +81,10 @@ def selected(*, verify_only=False):
         require(
             len(raw) <= 64 * 1024 * 1024
             and digest == os.environ["NBA_SHOT_ARCHIVE_SHA256"]
-            and datetime.now(timezone.utc) < deadline
+            and utc_timestamp() < deadline
         )
         archive = None if verify_only else Archive.model_validate_json(raw)
-        require(datetime.now(timezone.utc) < deadline)
+        require(utc_timestamp() < deadline)
         return digest, archive
     except (KeyError, OSError, ValueError, TypeError) as exc:
         raise SemanticError(
