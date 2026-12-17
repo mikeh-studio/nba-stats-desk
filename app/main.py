@@ -41,6 +41,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import accounts
 from app.agent.account_usage import account_usage_scope
+from app.agent.analytics import MetricRequest
 from app.agent.capacity import CapacityExceeded, Delivery, admission
 from app.agent.conversation import InMemoryConversationStore, get_conversation_store
 from app.agent.execution import ExecutionFailure
@@ -113,7 +114,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261214-ask-session-sync"
+STATIC_VERSION = "20261217-player-metrics"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -3102,3 +3103,83 @@ async def claim_observations(
     from app.agent.claim_rollout import ingest
 
     return await ingest(request, settings.ask_claim_enforcement)
+
+
+@app.get("/api/analytics/metrics")
+def analytics_metrics(q: str = ""):
+    from app.agent.analytics import dictionary
+
+    return {"metrics": dictionary(q)}
+
+
+@app.post("/api/analytics/query")
+def analytics_query(
+    payload: MetricRequest,
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+):
+    from app.agent.analytics import execute
+    from app.agent.semantics import SemanticError
+    from app.seasons import DEFAULT_SEASON
+
+    _check_research_rate_limit(request, settings)
+    response.headers["Cache-Control"] = "no-store"
+    archives = {}
+
+    def resolve(scope):
+        if scope.season == DEFAULT_SEASON:
+            if not getattr(app.state, "production_publication_enabled", False):
+                raise SemanticError(
+                    "unsupported_coverage", "No verified selected release"
+                )
+
+            def enabled():
+                return (
+                    getattr(app.state, "production_publication_enabled", False)
+                    and getattr(app.state, "ask_publication_serving_mode", "off")
+                    == "serve"
+                )
+
+            current = app.state.ask_publication_source(None) if enabled() else None
+            if current is None:
+                raise SemanticError(
+                    "publication_unavailable", "No verified publication"
+                )
+            if scope.first is None:
+                raise SemanticError(
+                    "explicit_window_required",
+                    "Select dates inside the verified release",
+                )
+            current.check_phase([scope.phase])
+            current.check_window(scope.first, scope.last)
+            current.load([scope.season])
+
+            def recheck():
+                live = app.state.ask_publication_source(None) if enabled() else None
+                if not enabled():
+                    raise SemanticError("authority_changed", "Serving disabled")
+                if live is None or (live.publication_id, live.evidence.snapshot_id) != (
+                    current.publication_id,
+                    current.evidence.snapshot_id,
+                ):
+                    raise SemanticError("authority_changed", "Selected release changed")
+
+            return current.evidence, recheck
+        if scope.season not in archives:
+            repo = (
+                None
+                if settings.research_snapshot_path
+                else _warehouse_repository(settings)
+            )
+            archives[scope.season] = load_research_evidence(
+                settings, repo, scope.season
+            )
+        return archives[scope.season], lambda: None
+
+    try:
+        return execute(payload, resolve)
+    except SemanticError as error:
+        return {"status": "unavailable", "reason": error.code}
+    except Exception as exc:
+        raise HTTPException(503, "Verified evidence unavailable") from exc

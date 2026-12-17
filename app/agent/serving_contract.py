@@ -173,9 +173,7 @@ def aggregate_summaries(
         )
     return dict(
         value=value,
-        display_value=round(value * (100 if metric.unit == "ratio" else 1), 1)
-        if value is not None
-        else None,
+        display_value=metric.display(value) if value is not None else None,
         numerator=numerator,
         denominator=denominator,
         observed_games=len(games),

@@ -160,12 +160,22 @@ def test_unrecognized_modifier_is_not_dropped():
     assert not payload.get("tables")
 
 
-def test_json_sse_parity_without_credentials():
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Alex Example points per game in the 2024-25 regular season",
+        "Alex Example assists per turnover in the 2024-25 regular season",
+    ],
+)
+def test_json_sse_parity_without_credentials(question):
     from app.main import app, get_agent_client, get_repository, get_settings
     from app.repository import BigQueryWarehouseRepository
 
     repo = BigQueryWarehouseRepository(config(), client=SimpleNamespace())
     repo._governed_warehouse = source()
+    if "turnover" in question:
+        for row in repo._governed_warehouse.rows:
+            row.update(ast=8, tov=3)
     previous = dict(app.dependency_overrides)
     app.dependency_overrides.update(
         {
@@ -176,7 +186,6 @@ def test_json_sse_parity_without_credentials():
     )
     try:
         with TestClient(app) as client:
-            question = "Alex Example points per game in the 2024-25 regular season"
             normal = client.post(
                 "/api/agent/ask?season=2024-25", json={"question": question}
             )
@@ -184,6 +193,8 @@ def test_json_sse_parity_without_credentials():
                 "/api/agent/ask/stream?season=2024-25", json={"question": question}
             )
         assert normal.status_code == stream.status_code == 200
+        if "turnover" in question:
+            assert "2.667" in normal.json()["answer"]
         final = next(
             json.loads(line[6:])["payload"]
             for line in stream.text.splitlines()

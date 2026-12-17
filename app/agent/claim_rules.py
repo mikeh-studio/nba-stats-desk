@@ -408,7 +408,7 @@ def transformation(payload, destination, *, cache=None):
         return {"digits": 1, "null": "Unavailable"}
     if field == "value":
         return {
-            "digits": 1,
+            "digits": metric.get("decimals", 1),
             "scale": 100 if ratio else 1,
             "suffix": "%" if ratio else "",
             "null": "Unavailable",

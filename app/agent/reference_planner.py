@@ -14,7 +14,7 @@ from app.agent import intelligence_contract as api
 from app.agent.catalog import load_semantic_catalog
 from app.agent.plan_execution import plan_schema
 from app.agent.scope_policy import explicit_aggregation
-from app.agent.semantics import GAME_SHARE_PERCENT, SemanticError
+from app.agent.semantics import GAME_SHARE_PERCENT, SemanticError, load_contract
 
 _METRICS = {
     "points": "pts",
@@ -39,12 +39,25 @@ _METRICS = {
     "ft%": "ft_pct",
     "3p%": "fg3_pct",
 }
+_RATES = {
+    key for key, m in load_contract().metrics.items() if "compare" in m.operations
+}
+for key in _RATES:
+    for alias in load_semantic_catalog().metrics[key].aliases:
+        if _METRICS.setdefault(alias.casefold(), key) != key:
+            raise ValueError("Ambiguous rate alias")
+
+
+def _ratio(key):
+    return key.endswith("_pct") or key in _RATES
+
+
 _METRIC = "|".join(re.escape(k) for k in _METRICS)
 _SIMPLE_COUNT_METRIC = "|".join(
-    re.escape(k) for k, value in _METRICS.items() if not value.endswith("_pct")
+    re.escape(k) for k, value in _METRICS.items() if not _ratio(value)
 )
 _SIMPLE_RATIO_METRIC = "|".join(
-    re.escape(k) for k, value in _METRICS.items() if value.endswith("_pct")
+    re.escape(k) for k, value in _METRICS.items() if _ratio(value)
 )
 _PHASE = r"(?P<phase>regular season|playoffs|regular season and playoffs)"
 _SEASON = r"(?P<season>20\d{2}-\d{2})"
@@ -72,7 +85,7 @@ def _query(bits, *, name=None, scope=None, ranking=False):
         scope=scope or api.Scope(bits["season"], _PHASES[bits["phase"]]),
         operation="rank" if ranking else "summary",
         aggregation="ratio"
-        if metric.endswith("_pct")
+        if _ratio(metric)
         else "total"
         if bits.get("mode") in ("total", "in total")
         else "average",
@@ -198,7 +211,7 @@ class ReferenceProvider:
                 explicit = explicit_aggregation(text)
             except SemanticError:
                 return api.Withheld("clarification_required", "ambiguous_aggregation")
-            if metric.endswith("_pct"):
+            if _ratio(metric):
                 if explicit is not None:
                     return api.Withheld(
                         "clarification_required", "ambiguous_aggregation"
@@ -237,17 +250,24 @@ class ReferenceProvider:
         )
         if ranking:
             bits = ranking.groupdict()
+            if _METRICS[bits["metric"]] in _RATES:
+                return api.Withheld("unsupported", "unsupported_operation")
             if _METRICS[bits["metric"]].endswith("_pct"):
                 return api.Withheld("clarification_required", "missing_qualification")
             if not bits["mode"]:
                 return api.Withheld("clarification_required", "ambiguous_scope")
             return api.QueryPlan("metrics", "query", (_query(bits, ranking=True),))
         comparison = re.fullmatch(
-            rf"compare (?P<name>.+?)(?:'s)? (?P<metric>{_METRIC}) {_MODE} {_PERIOD} (?:versus|vs) (?:the )?(?P<baseline>20\d{{2}}-\d{{2}}) (?P<baseline_phase>regular season|playoffs)",
+            rf"compare (?P<name>.+?)(?:'s)? (?P<metric>{_METRIC})(?: {_MODE})? {_PERIOD} (?:versus|vs) (?:the )?(?P<baseline>20\d{{2}}-\d{{2}}) (?P<baseline_phase>regular season|playoffs)",
             text,
         )
         if comparison:
             bits = comparison.groupdict()
+            rate = _ratio(_METRICS[bits["metric"]])
+            if bits.get("mode") and rate:
+                return api.Withheld("unsupported", "unsupported_operation")
+            if not bits.get("mode") and not rate:
+                return api.Withheld("clarification_required", "ambiguous_aggregation")
             query = _query(bits, name=bits["name"])
             baseline = replace(
                 query,
@@ -255,8 +275,9 @@ class ReferenceProvider:
             )
             return api.QueryPlan("metrics", "compare", (query, baseline))
         patterns = (
-            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<metric>{_METRIC}) {_MODE} {_PERIOD}",
-            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<mode>total) (?P<metric>{_METRIC}) {_PERIOD}",
+            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<metric>{_SIMPLE_RATIO_METRIC}) {_PERIOD}",
+            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<metric>{_SIMPLE_COUNT_METRIC}) {_MODE} {_PERIOD}",
+            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<mode>total) (?P<metric>{_SIMPLE_COUNT_METRIC}) {_PERIOD}",
         )
         match = next(
             (m for pattern in patterns if (m := re.fullmatch(pattern, text))), None

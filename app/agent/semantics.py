@@ -103,6 +103,12 @@ class Metric:
     attempt_field: str | None
     unit: str
     direction: str
+    decimals: int = 1
+    version: int = 1
+    operations: tuple[str, ...] = ("summary", "rank", "percentile", "game_log")
+
+    def display(self, value):
+        return round(value * (100 if self.unit == "ratio" else 1), self.decimals)
 
     @property
     def components(self) -> set[str]:
@@ -118,10 +124,15 @@ class Metric:
 
     def public(self) -> dict[str, Any]:
         return {
-            **asdict(self),
+            **{
+                k: v
+                for k, v in asdict(self).items()
+                if k != "operations"
+                and (k not in {"decimals", "version"} or "rank" not in self.operations)
+            },
             "components": sorted(self.components),
             "aggregations": list(self.aggregations),
-            "operations": ["summary", "rank", "percentile", "game_log"],
+            "operations": list(self.operations),
         }
 
 
@@ -159,12 +170,34 @@ def load_contract(path: Path = CATALOG_PATH) -> Contract:
             attempt_field=config.get("attempt_field"),
             unit=config["unit"],
             direction=config["direction"],
+            version=config.get("version", 1),
+            decimals=config.get("decimals", 1),
+            operations=tuple(
+                config.get("operations", ("summary", "rank", "percentile", "game_log"))
+            ),
         )
         if not metric.components <= COMPONENTS:
             raise SemanticError("invalid_contract", f"Unknown components for {key}")
         if metric.direction not in ("higher", "lower"):
             raise SemanticError("invalid_contract", f"Invalid direction for {key}")
-        if metric.denominator and metric.attempt_field not in metric.components:
+        if "operations" in config and (
+            metric.operations != ("summary", "compare")
+            or not metric.denominator
+            or metric.attempt_field is not None
+            or type(metric.decimals) is not int
+            or not 0 <= metric.decimals <= 6
+            or type(metric.version) is not int
+            or metric.version < 1
+            or not re.fullmatch("[a-z][a-z0-9_]*", key)
+        ):
+            raise SemanticError(
+                "invalid_contract", f"Invalid rate definition for {key}"
+            )
+        if (
+            metric.denominator
+            and "rank" in metric.operations
+            and metric.attempt_field not in metric.components
+        ):
             raise SemanticError("invalid_contract", f"Missing attempt field for {key}")
         metrics[key] = metric
     defaults = raw["defaults"]
@@ -370,7 +403,7 @@ class Query:
             raise SemanticError("unsupported_coverage", str(exc)) from exc
         if self.season_type not in (*PHASES, "Both"):
             raise SemanticError("unsupported_coverage", "Unsupported season phase")
-        if self.operation not in ("summary", "rank", "percentile", "game_log"):
+        if self.operation not in metric.operations or self.operation == "compare":
             raise SemanticError("unsupported_operation", self.operation)
         if self.operation == "game_log":
             if self.player_id is None:
@@ -432,7 +465,7 @@ class Query:
             raise SemanticError(
                 "clarification_required", "Specify an attempt threshold"
             )
-        if self.min_attempts is not None and not metric.denominator:
+        if self.min_attempts is not None and not metric.attempt_field:
             raise SemanticError("invalid_scope", "Attempt thresholds apply to ratios")
 
 
@@ -497,9 +530,7 @@ def aggregate(
         )
     return {
         "value": value,
-        "display_value": round(value * (100 if metric.unit == "ratio" else 1), 1)
-        if value is not None
-        else None,
+        "display_value": metric.display(value) if value is not None else None,
         "numerator": numerator,
         "denominator": denominator,
         "observed_games": len(rows),
@@ -965,7 +996,7 @@ def finish_summaries(
     floors = {s["required_games"] for s in summaries if "required_games" in s}
     cohort = [s for s in summaries if s["eligible"]]
     direction = query.direction or metric.direction
-    for summary in cohort if cohort_complete else []:
+    for summary in cohort if cohort_complete and "rank" in metric.operations else []:
         value = summary["value"]
         better = sum(
             (s["value"] > value if direction == "higher" else s["value"] < value)

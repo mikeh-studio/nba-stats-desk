@@ -298,3 +298,16 @@ metrics:
     aliases: ["points_created", "points_attributed", "attributed_points", "points_plus_assists_times_two", "points + assists * 2", "pts_plus_ast_x2"]
     trend_stat: "POINTS_CREATED"
     tier: 4
+  ast_to:
+    version: 1
+    label: Assists per turnover
+    aliases: ["assists per turnover", "AST/TO", "assist to turnover ratio"]
+    description: Total assists divided by turnovers across appearances with both statistics.
+    numerator: ast
+    denominator: tov
+    unit: assists_per_turnover
+    direction: higher
+    decimals: 3
+    operations: [summary, compare]
+    game_log_key: null
+    tier: 5

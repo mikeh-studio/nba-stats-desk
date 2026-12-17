@@ -664,3 +664,44 @@ source-date cutoff. Count/ratio changes retain their metric conventions; genuine
 incompatible changes, such as a cumulative percentage or a per-game cumulative
 total, require clarification. Recovered browser hints without the complete
 structured series plan require restatement rather than becoming a scalar answer.
+
+## Querying and adding pooled rates
+
+Use the searchable dictionary at `GET /api/analytics/metrics?q=ast%2Fto`. Listed
+operations describe formula support. A typed POST to `/api/analytics/query`
+checks actual coverage and returns a side per scope. Add an optional baseline
+with the same shape. A partial or absent side suppresses the raw difference.
+Explicit windows require both first and last dates. The active season requires
+an explicit date window inside a verified player publication and a final authority check. The archive path
+uses the same governed research loader as the app.
+
+```json
+{"metric":"ast_to","scope":{"player_id":201939,"season":"2025-26","phase":"Regular Season"}}
+```
+
+Ask “What was Stephen Curry's assists per turnover in the 2025-26 regular
+season?” Add a summary and comparison rate by copying the ast_to definition
+in semantic_contract.yml. Use a unique alias, approved components and one
+independent arithmetic test. The ratio pools appearances that contain both
+inputs, including zero turnovers. A zero pooled denominator is unavailable.
+The ratio unit displays percent. Plain rates use scale one. Run
+`python -m app.agent.analytics_sql` and `pytest tests/test_analytics.py`.
+The generated function is deployment SQL. Existing materialized publication
+profiles stay frozen. The new rates compute from authorized appearances only.
+
+For archive setup, stage immutable snapshots under nba_archive with one
+player_game_YYYY_YY table per named season and team_game, each carrying
+release_id and season_type. Preserve minute precision or mark it unknown.
+Verify grain, complete phase coverage, score reconciliation and source rights
+before sealing. Build the analytics views in isolation using
+`--vars '{"enable_archive_analytics": true}'`, test, then install
+contracts/player_metric.sql. Allow analyst access only to approved views
+and routines after testing an account without base table privileges.
+Keep the selector private. Switch only a single verified release per scope,
+disable on revocation, and roll back only to an authorized snapshot.
+The current season is excluded from these views.
+
+```sql
+select * from nba_analytics.player_metric('ast_to','ratio',201939,'2025-26',
+  'Regular Season',date '2025-10-01',date '2026-04-12')
+```

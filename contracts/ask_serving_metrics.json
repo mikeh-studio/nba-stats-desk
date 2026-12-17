@@ -763,5 +763,34 @@
     "qualification_min_games": 5,
     "pilot_eligible": false,
     "routing_enabled": false
+  },
+  {
+    "key": "ast_to",
+    "label": "Assists per turnover",
+    "numerator": "ast",
+    "denominator": "tov",
+    "attempt_field": null,
+    "unit": "assists_per_turnover",
+    "direction": "higher",
+    "decimals": 3,
+    "version": 1,
+    "components": [
+      "ast",
+      "tov"
+    ],
+    "aggregations": [
+      "ratio"
+    ],
+    "operations": [
+      "summary",
+      "compare"
+    ],
+    "contract_version": "nba_semantics/0.1",
+    "valid_set": "required components present on the same appearance; nonfinite/non-numeric data rejected",
+    "null_policy": "unavailable without valid games or with zero ratio denominator",
+    "phase_composition": "disjoint membership; same publication/player/season",
+    "qualification_min_games": 5,
+    "pilot_eligible": false,
+    "routing_enabled": false
   }
 ]
