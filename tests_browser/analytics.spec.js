@@ -10,7 +10,7 @@ test("profile fragment queries a pooled rate and clears stale results", async ({
       metric: "ast_to", aggregation: "ratio", scope: {player_id: 101, season: "2024-25", phase: "Regular Season"},
     });
     return route.fulfill({json: {results: [{
-      status: "partial", display: "2.667", observed_games: 3, valid_games: 2, data_through: "2025-03-12",
+      authority: {source: "gold_warehouse"}, status: "partial", display: "2.667", observed_games: 3, valid_games: 2, data_through: "2025-03-12",
     }]}});
   });
   await page.goto("/players/101");
@@ -21,6 +21,7 @@ test("profile fragment queries a pooled rate and clears stale results", async ({
   await panel.locator("input[type=search]").fill("AST/TO");
   await panel.getByRole("button").click();
   await expect(panel.locator("meter")).toHaveAttribute("title", "2.667 · 2 of 3 games");
+  await expect(panel.getByRole("status")).toContainText("Gold warehouse");
   await panel.locator("select[name=phase]").selectOption("Playoffs");
   await expect(panel.locator("meter")).toBeHidden();
   await expect(panel.getByRole("status")).toBeEmpty();
