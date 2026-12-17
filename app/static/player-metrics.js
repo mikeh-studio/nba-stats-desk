@@ -71,7 +71,11 @@ export function initializeMetrics(box) {
         return;
       }
       const sample = row.valid_games + " of " + row.observed_games + " games";
-      info.textContent = [season, phase, m.label, aggregation, row.display, row.status, sample, "Data through " + row.data_through, m.description].join(" · ");
+      const source = {
+        gold_warehouse: "Gold warehouse", research_snapshot: "Research snapshot",
+        retained_local_review: "Local review", player_publication: "Player publication",
+      }[row.authority?.source];
+      info.textContent = [season, phase, m.label, aggregation, row.display, row.status, sample, source, "Data through " + row.data_through, m.description].filter(Boolean).join(" · ");
       meter.max = row.observed_games;
       meter.value = row.valid_games;
       meter.title = row.display + " · " + sample;
