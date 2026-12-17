@@ -776,5 +776,9 @@ and divide summed three-point attempts by summed field goal attempts.
 For 1 of 2 and 2 of 8 the result is 0.30, displayed as 30.0%. This describes
 shot selection. Three-point accuracy instead divides makes by three-point
 attempts. Ask supports comparisons of two seasons for one player and two players in a shared season. The comparison table shows the requested pooled rate and coverage. Rankings are withheld.
+In two-player comparisons, “season totals” and “in total” without a metric
+open the general scorecard. “Total points” and “points in total” lead with
+the same count and game coverage. Counts display as whole numbers. Requests
+for multiple totals or unsupported metrics require clarification.
 When adding another tier, or extending a tier, update the explicit catalog
 inventory in tests/test_agent_tools.py and regenerate both SQL and JSON.

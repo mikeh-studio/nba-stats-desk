@@ -243,12 +243,35 @@ def requested_section(question, contract, games, names):
     if mode == "total":
         # Demand an exact named total. A partial alias like "point" inside
         # "two-point attempts" must never become a points comparison.
-        phrase = re.search(
-            r"\b(?:total|sum of) (.+?)(?=\s+(?:for|in|from|during|over|between|this|last|through|on)\b|[.?!,]|$)",
-            normalized,
-            re.I,
-        )
-        selected = load_semantic_catalog().resolve_metric(phrase[1]) if phrase else None
+        trailing = re.search(r"\b(?:in\s+total|totals)\b", normalized, re.I)
+        if trailing:
+            # Resolve the full phrase after a player or comparison cue. Matching
+            # only its last word would turn "paint points" into ordinary PTS.
+            boundaries = [re.escape(name) for name in names] + [
+                "compare",
+                "by",
+                "their",
+            ]
+            text = re.split(
+                r"\b(?:" + "|".join(boundaries) + r")\b",
+                normalized[: trailing.start()],
+                flags=re.I,
+            )[-1].strip(" ,")
+            if not keys and text.casefold() in {
+                "",
+                "season",
+                "regular season",
+                "playoff",
+            }:
+                return None
+        else:
+            phrase = re.search(
+                r"\b(?:total|sum of) (.+?)(?=\s+(?:for|in|from|during|over|between|this|last|through|on)\b|[.?!,]|$)",
+                normalized,
+                re.I,
+            )
+            text = phrase[1] if phrase else ""
+        selected = load_semantic_catalog().resolve_metric(text)
         if selected is None or keys != {selected.key}:
             raise SemanticError(
                 "clarification_required",
@@ -276,6 +299,7 @@ def requested_section(question, contract, games, names):
         else metric.label.lower()
     )
     label = metric.label if rates else f"Total {metric.label}"
+    decimals = 0 if not rates and metric.unit in {"count", "games"} else metric.decimals
     sides = []
     display = []
     for name, rows in zip(names, games):
@@ -287,11 +311,11 @@ def requested_section(question, contract, games, names):
                 **summary,
                 "raw_value": summary["value"],
                 "value": value if complete else None,
-                "requested_decimals": metric.decimals,
+                "requested_decimals": decimals,
             }
         )
         shown = (
-            (f"{value:.{metric.decimals}f}" + ("%" if unit == "percent" else ""))
+            (f"{value:.{decimals}f}" + ("%" if unit == "percent" else ""))
             if complete
             else "unavailable"
         )

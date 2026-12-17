@@ -332,3 +332,49 @@ def test_rate_suggestions_replace_the_original_metric():
     for suggestion in rate["followups"]:
         assert "attempt rate" not in suggestion
         assert a.answer(suggestion)["status"] == "ok"
+
+
+@pytest.mark.parametrize("phrase", ["totals", "season totals", "in total"])
+def test_general_totals_keep_comparison_scorecard(phrase):
+    reply = agent(source()).answer(
+        f"Compare Alex Example and Blair Sample {phrase} in the 2024-25 regular season"
+    )
+    assert reply["status"] == "ok", reply["answer"]
+    assert reply["tables"]
+    assert all(
+        s["key"] != "requested"
+        for s in reply["semantic_evidence"]["comparison_sections"]
+    )
+
+
+@pytest.mark.parametrize(
+    "phrase", ["total points", "points in total", "by points in total"]
+)
+def test_exact_total_uses_integer_count(phrase):
+    reply = agent(source()).answer(
+        f"Compare Alex Example and Blair Sample {phrase} in the 2024-25 regular season"
+    )
+    assert reply["status"] == "ok", reply["answer"]
+    section = reply["semantic_evidence"]["comparison_sections"][0]
+    row = section["metrics"][0]
+    assert row["metric_key"] == "pts" and row["unit"] == "total"
+    assert row["left"]["requested_decimals"] == 0
+    assert f"Alex Example {row['left']['value']:.0f} (" in section["description"]
+    assert reply["claim_validation"]["error_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "total rebounds and assists",
+        "two-point attempts in total",
+        "total touches",
+        "paint points in total",
+        "touches totals",
+    ],
+)
+def test_ambiguous_or_unsupported_totals_still_clarify(phrase):
+    reply = agent(source()).answer(
+        f"Compare Alex Example and Blair Sample {phrase} in the 2024-25 regular season"
+    )
+    assert reply["status"] != "ok" and not reply["tables"]
