@@ -1388,6 +1388,12 @@ and a timezone-aware NBA_WORKSPACE_UNTIL. Approval is separate from the
 snapshot's internal checksum. Use synthetic data for development. No warehouse
 jobs, live provider calls, execution credentials or shared metric writes.
 
+The pilot stays disabled, and logs why at startup, when WEB_CONCURRENCY is
+above 1 or the host sets K_SERVICE or DYNO. Those deployments can run several
+processes, each with its own store. Every request rechecks the approved digest
+and expiry. The snapshot is hashed and parsed once per file version, identified
+by device, inode, size and change times. Replacing the file forces a new check.
+
 The signed-in owner confirms a title, a unique retry key and one typed plan
 at POST /api/workspaces/grants. The browser passes the returned grant in JSON
 to POST /api/workspaces/agent under the same verified session. The session

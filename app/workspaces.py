@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import threading
 import time
 from collections import deque
@@ -12,8 +13,9 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -29,8 +31,26 @@ LIMIT = 16 * 1024 * 1024
 COUNT_FIELDS = frozenset("pts ast reb stl blk fg3m fg3a fgm fga ftm fta tov".split())
 
 
+# Hosting platforms that may run several instances, each with its own store.
+_SHARED_HOST_MARKERS = ("K_SERVICE", "DYNO")
+
+
+def shared_deployment_reason():
+    """Why this process cannot hold the single in-memory store, or None."""
+    try:
+        workers = int(os.getenv("WEB_CONCURRENCY") or "1")
+    except ValueError:
+        return "WEB_CONCURRENCY is not a number"
+    if workers > 1:
+        return f"WEB_CONCURRENCY={workers} starts several workers"
+    for marker in _SHARED_HOST_MARKERS:
+        if os.getenv(marker):
+            return f"{marker} indicates a scaled hosting platform"
+    return None
+
+
 def enabled():
-    return os.getenv("NBA_WORKSPACES") == "local"
+    return os.getenv("NBA_WORKSPACES") == "local" and not shared_deployment_reason()
 
 
 def check(ok, status=404, reason="Workspace unavailable"):
@@ -151,29 +171,78 @@ def approval(expected=None):
         raise HTTPException(409, "Source unavailable") from exc
 
 
-def read_source(expected=None):
-    """Pin exact bytes, independent of the self-reported snapshot checksum."""
+class Source(NamedTuple):
+    size: int
+    evidence: Any  # None when the approved bytes are not valid evidence
+
+
+def _identity(info):
+    check(
+        stat.S_ISREG(info.st_mode) and 0 < info.st_size <= LIMIT,
+        409,
+        "Source changed or expired",
+    )
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=1)
+def _verified_source(path, digest, identity):
+    """Hash and parse one approved file version once.
+
+    Read or digest failures raise and are not cached. Bytes that match the
+    approval but are not valid evidence give the same result for that version.
+    """
+    with path.open("rb") as f:
+        check(
+            _identity(os.fstat(f.fileno())) == identity,
+            409,
+            "Source changed or expired",
+        )
+        raw = f.read(LIMIT + 1)
+        check(
+            _identity(os.fstat(f.fileno())) == identity,
+            409,
+            "Source changed or expired",
+        )
+    check(
+        len(raw) == identity[2] and hashlib.sha256(raw).hexdigest() == digest,
+        409,
+        "Source changed or expired",
+    )
     try:
-        with Path(os.environ["NBA_WORKSPACE_SNAPSHOT"]).open("rb") as f:
-            raw = f.read(LIMIT + 1)
-        digest = hashlib.sha256(raw).hexdigest()
+        evidence = snapshot_evidence(json.loads(raw))
+    except (ValueError, KeyError, TypeError, OverflowError):
+        evidence = None
+    return Source(len(raw), evidence)
+
+
+def read_source(expected=None):
+    """Pin exact bytes, independent of the self-reported snapshot checksum.
+
+    The live approval and expiry are checked on every call. The file is hashed
+    and parsed again only when its identity (device, inode, size, mtime, ctime)
+    or the approved digest changes.
+    """
+    try:
+        path = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"])
+        digest = os.environ["NBA_WORKSPACE_SHA256"]
         until = datetime.fromisoformat(os.environ["NBA_WORKSPACE_UNTIL"])
         check(
-            len(raw) <= LIMIT
-            and digest == os.environ["NBA_WORKSPACE_SHA256"]
-            and (expected is None or digest == expected)
+            (expected is None or digest == expected)
             and datetime.now(timezone.utc) < until,
             409,
             "Source changed or expired",
         )
-        return raw, digest, until.timestamp()
+        source = _verified_source(path, digest, _identity(path.stat()))
+        return source, digest, until.timestamp()
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise HTTPException(409, "Source unavailable") from exc
 
 
-def calculate(raw, plan):
+def calculate(source, plan):
     try:
-        evidence = snapshot_evidence(json.loads(raw))
+        check(source.evidence is not None, 409, "Invalid workspace evidence")
+        evidence = source.evidence
         contract = load_contract()
         metrics = [contract.metric(plan.metric)]
         if d := plan.draft:
@@ -399,9 +468,9 @@ class Store:
         if cached:
             return self.read(user, g["workspace"], g["run_id"], grant=gid)
         try:
-            raw, digest, deadline = read_source(g["source"])
+            source, digest, deadline = read_source(g["source"])
             task = g["task"]
-            data = calculate(raw, task.plan)
+            data = calculate(source, task.plan)
             user.recheck()
             read_source(digest)
             with self.lock:
@@ -427,7 +496,7 @@ class Store:
                     hash=fingerprint(data),
                     artifact=data,
                     until=min(deadline, self.clock() + 86400),
-                    bytes_read=len(raw),
+                    bytes_read=source.size,
                     changed=None
                     if not previous
                     else previous["source"] != digest
@@ -595,8 +664,8 @@ def reproduce(wid: str, user: Owner):
     writable()
     frozen = store.read(user, wid)["run"]
     with store.reproduction(user):
-        raw, _, _ = read_source(frozen["source"])
-        result = calculate(raw, Plan.model_validate(frozen["plan"]))
+        source, _, _ = read_source(frozen["source"])
+        result = calculate(source, Plan.model_validate(frozen["plan"]))
     user.recheck()
     current = store.read(user, wid)["run"]
     check(
