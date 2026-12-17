@@ -226,3 +226,24 @@ def test_fantasy_scope_precedes_public_handlers(question):
     assert result["status"] == "clarification_required"
     assert "scoring categories" in str(result)
     assert "attempt threshold" not in str(result)
+
+
+@pytest.mark.parametrize(
+    ("phrase", "mode"), [("points per game", "average"), ("total points", "total")]
+)
+def test_written_rank_sizes(phrase, mode):
+    r = agent().answer(f"Top five players by {phrase} in the 2024-25 regular season")
+    assert r["status"] == "ok", r["answer"]
+    q = r["query_plan"]["queries"][0]
+    assert (q["operation"], q["limit"], q["aggregation"]) == ("rank", 5, mode)
+
+
+def test_rank_uses_declared_direction():
+    w = source()
+    for row in w.rows:
+        row["pf"] = row["player_id"]
+    r = agent(w).answer(
+        "Top two players by total personal fouls in the 2024-25 regular season, minimum 1 games"
+    )
+    assert r["query_plan"]["queries"][0]["direction"] == "lower"
+    assert [v["value"] for v in r["semantic_evidence"]["rows"]] == [3, 4]

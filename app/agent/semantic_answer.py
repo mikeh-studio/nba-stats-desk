@@ -1346,6 +1346,20 @@ class SemanticAsk:
                 ]
             )
         shape = "metrics" if turn.publication_stat else semantic_shape(turn.question)
+        if shape in ("overview", "player_split", "opponent_splits"):
+            from app.agent.scope_policy import explicit_metric_mentions
+
+            contract = load_contract()
+            if any(
+                contract.metrics[k].denominator
+                and "game_log" not in contract.metrics[k].operations
+                for k in explicit_metric_mentions(turn.question)
+                if k in contract.metrics
+            ):
+                raise SemanticError(
+                    "unsupported_scope",
+                    "This rate is unavailable in overviews or splits. Ask for a player summary or a comparison with a named season.",
+                )
         turn.route_shape = "award" if turn.award_request else shape
         turn.split = split_kind(turn.question) if shape == "player_split" else None
         if shape == "opponent_splits":

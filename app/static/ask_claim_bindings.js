@@ -250,7 +250,7 @@ export function formatClaim(v, f, c = {}) {
       return `Versus ${(e.scope.previous_phases || e.scope.phases).join(" + ")} · ${date(e.scope.previous_start)} – ${date(e.scope.previous_end)}`;
     case "detail-value":
       return (
-        num(v) +
+        num(v, m.requested_decimals ?? 1) +
         (c.unit === "percent" && finite(v) ? "%" : "") +
         `${m.valid_games} of ${m.observed_games} games${m.missing_component_games ? " · partial inputs" : ""}` +
         (c.unit === "percent"

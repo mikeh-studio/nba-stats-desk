@@ -792,5 +792,34 @@
     "qualification_min_games": 5,
     "pilot_eligible": false,
     "routing_enabled": false
+  },
+  {
+    "key": "three_point_attempt_rate",
+    "label": "Three-point attempt rate",
+    "numerator": "fg3a",
+    "denominator": "fga",
+    "attempt_field": null,
+    "unit": "ratio",
+    "direction": "higher",
+    "decimals": 1,
+    "version": 1,
+    "components": [
+      "fg3a",
+      "fga"
+    ],
+    "aggregations": [
+      "ratio"
+    ],
+    "operations": [
+      "summary",
+      "compare"
+    ],
+    "contract_version": "nba_semantics/0.1",
+    "valid_set": "required components present on the same appearance; nonfinite/non-numeric data rejected",
+    "null_policy": "unavailable without valid games or with zero ratio denominator",
+    "phase_composition": "disjoint membership; same publication/player/season",
+    "qualification_min_games": 5,
+    "pilot_eligible": false,
+    "routing_enabled": false
   }
 ]

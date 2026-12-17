@@ -860,3 +860,58 @@ Recheck after 30 minutes, review warnings within 48 hours, and escalate
 within 12 hours. This display grants no authority. For expiry or a failed
 check, withhold current results, inspect the candidate and recheck the
 selected generation before any authorized promotion. Never extend deadlines.
+
+## Offline warehouse readiness
+
+Keep one private evidence bundle per release and test version. Run
+`python scripts/warehouse_readiness.py bundle.json --policy policy.json > review.json` in a private
+directory. Exit 2 means invalid input, 1 means hold and 0 means ready for
+operator review. Inspect the exit status before opening the redirected output.
+The command has no service credentials or release authority. It evaluates
+operator-supplied results. The release owner must verify the actual records,
+run IDs, exact scope, tested planners and supporting evidence independently.
+Never commit real evidence. A minimal hold bundle has four fields.
+
+```json
+{"release":"candidate","as_of":"2026-06-30","test_version":"matrix-v1","reviewer":"operator"}
+```
+
+Freeze a separate policy from the deployment configuration before evaluation.
+Set release and test_version to match the candidate. Map each enabled planner
+name to reference or model in enabled_planners. In byte_budgets, map every
+SQL case ID to a nonnegative integer limit for the 30 candidate runs combined.
+A missing policy, a roster mismatch or an incomplete budget list holds review.
+One planner is sufficient only if it is the only one enabled. Verify policy
+provenance independently. This local command cannot authenticate its files.
+
+Use the synthetic policy and bundle in tests/test_warehouse_readiness.py for
+the input shape and proof keys. Match the current Eastern date. Freeze ordered
+cases and expected results before running. Number within each group from 01.
+The SQL groups are summary (10), split (4), compare (3) and unavailable (3).
+The Ask groups are summary (40), compare (20), rank (15), follow_up (10)
+and abstain (15). Each Ask verdict requires matching JSON and stream results,
+scope, ordered membership, status, displayed precision and raw values within
+1e-9 relative or absolute error. Require 95 per run including all abstentions.
+Submit one run per reference planner and three per model planner, each with
+a distinct run ID. Record any unsupported claim as an incident.
+
+Supply the full inventory and independently checked dataset count. Classify
+owner, grain, lineage, use, expiry, consumers and rollback dependencies before
+marking an entry true. Restore a pinned copy, compare the digest and rehearse
+cleanup on a disposable copy. Measure authoring to parity in whole minutes,
+rounded up, excluding deployment. For each SQL case use 30 baseline and 30
+candidate runs with matched cache counts and at least one uncached trial
+on each side. Require billed bytes within the agreed budget. Investigate
+and rerun if either p95 latency or total billed bytes increases over 20%.
+A zero-byte baseline requires a zero-byte candidate. Require zero failed jobs. Record all incident counts
+explicitly. Omitted evidence retains the historical baseline. An incident
+withdraws the score until reassessment.
+
+Start with inactive data and a shadow comparison. Keep the trusted route
+available. Advance the operator, then an opt-in group with at least seven
+complete days of supported traffic. Require 29 of the last 30 complete
+Eastern deadline days with prior-day coverage by noon, detection within 30
+minutes and recovery or withdrawal within 60. Require the release owner's
+rollback evidence. Enable archive queries, Ask and workspace writes separately.
+On a mismatch withhold the affected scope. Revoke grants and stop workspace
+access on isolation failure. Only revert to a still-authorized release.
