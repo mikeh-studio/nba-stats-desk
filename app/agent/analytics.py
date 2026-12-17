@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.agent import shots
 from app.agent.catalog import load_semantic_catalog
 from app.agent.semantics import Query, SemanticError, _number, load_contract, run_query
 from app.seasons import DEFAULT_SEASON, SEASONS, season_bounds
@@ -40,7 +41,12 @@ class MetricRequest(BaseModel):
 
 def dictionary(search=""):
     labels = load_semantic_catalog()
-    return [
+    extra = (
+        [shots.DEFINITION]
+        if search.casefold() in (shots.KEY + " " + shots.DEFINITION["label"]).casefold()
+        else []
+    )
+    return extra + [
         dict(
             m.public(),
             aliases=list(label.aliases),
@@ -58,6 +64,36 @@ def dictionary(search=""):
 
 def execute(request: MetricRequest, resolve):
     """Resolver returns evidence and a final authority check, never a user relation."""
+    if request.metric == shots.KEY:
+        shot_scope = request.scope
+        if (
+            request.baseline
+            or shot_scope.first
+            or shot_scope.last
+            or request.aggregation not in (None, "ratio")
+        ):
+            raise SemanticError(
+                "unsupported_scope", "Shot windows use exactly ten appearances"
+            )
+        checks = []
+
+        def load_shots():
+            evidence, check = resolve(shot_scope)
+            checks.append(check)
+            return evidence
+
+        row = shots.query(
+            shot_scope.season, shot_scope.phase, load_shots, pid=shot_scope.player_id
+        )
+        for check in checks:
+            check()
+        return dict(
+            metric=shots.DEFINITION,
+            status=row["status"],
+            results=[row],
+            version=1,
+            aggregation="ratio",
+        )
     metric = load_contract().metric(request.metric)
     aggregation = request.aggregation or (
         "ratio" if metric.denominator else metric.aggregations[0]

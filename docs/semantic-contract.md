@@ -729,3 +729,49 @@ The current season is excluded from these views.
 select * from nba_analytics.player_metric('ast_to','ratio',201939,'2025-26',
   'Regular Season',NULL,NULL)
 ```
+
+## Opt-in archive shot events
+
+Both readers require the complete set of phase game IDs and dates, with
+exactly one inventory record per game. Missing, duplicate, extra or misdated
+records withhold the release even outside a player's last ten appearances.
+Shot totals and reconciliation checks apply to the games used for the answer.
+
+An operator may pin an independently verified, immutable historical JSON file
+matching `app.agent.shots.Archive` with NBA_SHOT_ARCHIVE_PATH,
+NBA_SHOT_ARCHIVE_SHA256 and a timezone-aware NBA_SHOT_ARCHIVE_UNTIL.
+Leave them unset unless the exact digest has distribution approval. Restrict
+write access to the operator. Remove the pin or file to withdraw access.
+Use immutable regular files on a local filesystem with reliable change metadata.
+Each server process admits one shot query at a time across Ask and the API.
+A concurrent request gets `shot_archive_busy` and can retry. The reader keeps
+one verified parse keyed by path, approval digest, device, inode, size and
+nanosecond modification and change times. It checks this identity and approval
+expiry again before returning. Each query validates current appearance evidence.
+Only identical membership values can reuse the last computed digest.
+The release must cover the season and phase through the matching appearance
+snapshot cutoff. Never infer corner location from season aggregates.
+Regulation clocks use remaining milliseconds within a period. Overtime periods
+allow at most five minutes. Two-point shots use zone two. Threes must have
+verified left_corner, right_corner or above_break classification.
+
+Use the ordinary analytics API with metric corner_three_last10 and a single
+undated scope, or ask “Alex Example corner three percentage in the last 10
+appearances in the 2024-25 regular season”. The query selects appearances
+before joining attempts. An incomplete window, unknown shooter, missing game,
+duplicate event or inconsistent team or box score withholds the result.
+A complete window without attempts has no defined percentage.
+
+For approved immutable SQL copies, select a single event release for the
+corresponding archive release. Keep raw tables private. Stage the normalized
+events, explicit reconciled game inventory and a separately approved selector,
+then build the optional views with both enable_archive_analytics and
+enable_shot_archive. Run contracts/corner_three_last10.sql with bound parameters.
+Leave the views disabled until source rights, parity and revocation are tested.
+
+Bind the complete phase membership before selecting ten. The archive digest
+uses compact JSON of lexicographically sorted arrays containing game ID, date,
+numeric player ID, team abbreviation, FGA, FGM, 3PA and 3PM. Include every
+appearance, even with zero shots. Stage those exact rows in
+`nba_archive.shot_membership` with season, season_type, release_id and
+event_release. Any inventory difference holds the phase.

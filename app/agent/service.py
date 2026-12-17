@@ -393,6 +393,8 @@ class StatsAgent:
 
         intelligence = get_provider(self.settings)
 
+        import re
+
         from app.agent.appearance_ask import answer_appearances
         from app.agent.availability_ask import answer_availability
         from app.agent.payload import answer_payload
@@ -443,6 +445,47 @@ class StatsAgent:
             and (pending_route.query_plan or {}).get("publication_retry")
         ):
             publication_id = publication_id or pending_route.publication_id
+        from app.agent.opponent_splits import wants_opponent_splits
+
+        if (
+            re.search(r"\bcorner[ -](?:three|3)", cleaned_question, re.I)
+            and route_context.opponent_followup is None
+            and not wants_opponent_splits(cleaned_question)
+        ):
+            from app.agent.shots import ask
+
+            if routing is not None:
+                routing.update(route="governed_metrics", source="deterministic")
+            if publication_id or pending_route:
+                return answer_payload(
+                    "Start a separate analysis to query historical shots.",
+                    status="unsupported_scope",
+                    conversation_id=conversation_id,
+                )
+            warehouse = getattr(self.semantic_agent, "warehouse", None)
+            if (
+                runtime is not None
+                or self._effective_source_policy() is not None
+                or selected_player
+            ):
+                warehouse = None
+            result = ask(cleaned_question, warehouse, conversation_id)
+            if trace:
+                trace.outcome = result["status"]
+            if (
+                conversation_id
+                and self.conversation_store
+                and result.get("shot_evidence")
+            ):
+                self.conversation_store.append_turn(
+                    conversation_id,
+                    question=cleaned_question,
+                    answer=result["answer"],
+                    max_turns=self.settings.agent_conversation_max_turns,
+                    context={"route": "historical_shots"},
+                )
+            return result
+
         from app.agent.award_lookup import wants_award
         from app.agent.source_policy import source_policy_scope
 
