@@ -284,6 +284,9 @@ def test_catalog_excludes_unapproved_composites_and_lists_operations():
         != contract.metric("fantasy_points_simple").numerator
     )
     for metric in contract.metrics.values():
+        if "compare" in metric.operations:
+            assert metric.public()["operations"] == ["summary", "compare"]
+            continue
         assert metric.public()["operations"] == [
             "summary",
             "rank",

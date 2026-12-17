@@ -1,0 +1,17 @@
+<details class="card" data-metric-explorer data-player="{{ player_id }}" hidden>
+  <summary>Explore metrics by season</summary>
+  <form>
+    <label>Metric <input class="input" type="search" name="metric" required list="metric-options" placeholder="Search by name or alias" autocomplete="off"></label>
+    <datalist id="metric-options"></datalist>
+    <label hidden data-aggregation>Aggregation <select class="input" name="aggregation" disabled></select></label>
+    <label>Season <select class="input" name="season">{% for value in available_seasons %}<option>{{ value }}</option>{% endfor %}</select></label>
+    <p class="meta">This is a separate query against the selected archive or active release. Profile filters do not carry over.</p>
+    <label>Phase <select class="input" name="phase"><option>Regular Season</option><option>Playoffs</option></select></label>
+    <label>From <input class="input" type="date" name="first"></label>
+    <label>Through <input class="input" type="date" name="last"></label>
+    <p class="meta">Use both dates for a selected release. Leave dates blank for a full archive phase. Counts default to totals.</p>
+    <button class="button" type="submit">Calculate</button>
+  </form>
+  <p class="meta" role="status"></p>
+  <meter min="0" max="1" value="0" aria-label="Appearances with complete inputs" hidden></meter>
+</details>

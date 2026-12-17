@@ -1609,3 +1609,8 @@ def test_venue_normalization_win_loss_rejection_and_unresolved_venue_clarificati
             clarify,
         )
         assert not clarify.get("opponent_splits")
+
+
+def test_summary_rate_does_not_become_total_or_per_game():
+    with pytest.raises(SemanticError, match="summaries"):
+        parse_opponent_splits(QUESTION + " for total AST/TO", [PLAYER], SEASON)

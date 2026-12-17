@@ -708,7 +708,7 @@ def render_answer(
             value = (
                 "Unavailable"
                 if row["display_value"] is None
-                else f"{row['display_value']:.1f}"
+                else f"{row['display_value']:.{metric.get('decimals', 1)}f}"
                 + ("%" if metric["unit"] == "ratio" else "")
             )
             table_rows.append(
@@ -770,7 +770,7 @@ def render_answer(
         statements.append(
             "Comparison unavailable."
             if value is None
-            else f"Difference: {value:.1f} {evidence['difference_unit']}."
+            else f"Difference: {value:.{metric.get('decimals', 1)}f} {evidence['difference_unit']}."
         )
         payload["assumptions"].append(
             f"Overlapping appearances: {len(evidence['overlapping_game_ids'])}."

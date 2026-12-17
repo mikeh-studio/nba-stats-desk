@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from collections.abc import MutableMapping
 from contextlib import asynccontextmanager
 from contextvars import copy_context
@@ -41,6 +42,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import accounts
 from app.agent.account_usage import account_usage_scope
+from app.agent.analytics import MetricRequest
 from app.agent.capacity import CapacityExceeded, Delivery, admission
 from app.agent.conversation import InMemoryConversationStore, get_conversation_store
 from app.agent.execution import ExecutionFailure
@@ -113,7 +115,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261214-ask-session-sync"
+STATIC_VERSION = "20261217-player-metrics"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -3102,3 +3104,165 @@ async def claim_observations(
     from app.agent.claim_rollout import ingest
 
     return await ingest(request, settings.ask_claim_enforcement)
+
+
+@app.get("/api/analytics/metrics")
+def analytics_metrics(q: str = ""):
+    from app.agent.analytics import dictionary
+
+    return {"metrics": dictionary(q)}
+
+
+_ANALYTICS_ARCHIVES: OrderedDict[tuple, tuple[float, Any, Any]] = OrderedDict()
+_ANALYTICS_ARCHIVES_LOCK = Lock()
+
+
+def _analytics_snapshot_identity(path: str) -> tuple[int, ...]:
+    info = os.stat(path)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _analytics_archive_evidence(settings: Settings, repo: Any, season: str) -> Any:
+    """Reuse snapshot decoding and warehouse capture validation for plain archives.
+
+    The query still validates its selected evidence. A rich serving reference
+    controls both publication selection and expiry, including when it currently
+    routes to ordinary facts. Only the serving layer may cache that decision.
+    """
+    ttl = settings.agent_cache_ttl_seconds
+    path = settings.research_snapshot_path
+    if path:
+        identity = _analytics_snapshot_identity(path)
+        anchor: Any = None
+        key: tuple = ("snapshot", path, identity, season)
+    else:
+        if (
+            getattr(settings, "ask_serving_mode", "off") == "serve"
+            and "rich" in settings.ask_serving_families
+        ):
+            return load_research_evidence(settings, repo, season)
+
+        from app.agent.source_policy import get_source_policy
+
+        policy = get_source_policy(getattr(repo, "source_policy", None))
+        anchor = (repo, policy)
+        key = ("warehouse", id(repo), id(policy), season)
+    now = time.monotonic()
+    with _ANALYTICS_ARCHIVES_LOCK:
+        hit = _ANALYTICS_ARCHIVES.get(key)
+        if hit and now - hit[0] < ttl:
+            _ANALYTICS_ARCHIVES.move_to_end(key)
+            return hit[2]
+    evidence = load_research_evidence(settings, repo, season)
+    if path and _analytics_snapshot_identity(path) != identity:
+        from app.agent.semantics import SemanticError
+
+        raise SemanticError("authority_changed", "Snapshot changed during load")
+    if ttl > 0:
+        with _ANALYTICS_ARCHIVES_LOCK:
+            # The anchor keeps the keyed objects alive so their ids cannot be reused.
+            _ANALYTICS_ARCHIVES[key] = (now, anchor, evidence)
+            _ANALYTICS_ARCHIVES.move_to_end(key)
+            while len(_ANALYTICS_ARCHIVES) > 4:
+                _ANALYTICS_ARCHIVES.popitem(last=False)
+    return evidence
+
+
+@app.post("/api/analytics/query")
+def analytics_query(
+    payload: MetricRequest,
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+):
+    from app.agent.analytics import execute
+    from app.agent.semantics import SemanticError
+    from app.seasons import DEFAULT_SEASON
+
+    _check_research_rate_limit(request, settings)
+    response.headers["Cache-Control"] = "no-store"
+    archives = {}
+    authorities = {}
+
+    def resolve(scope):
+        if scope.season == DEFAULT_SEASON:
+            if not getattr(app.state, "production_publication_enabled", False):
+                raise SemanticError(
+                    "unsupported_coverage", "No verified selected release"
+                )
+
+            def enabled():
+                return (
+                    getattr(app.state, "production_publication_enabled", False)
+                    and getattr(app.state, "ask_publication_serving_mode", "off")
+                    == "serve"
+                )
+
+            current = app.state.ask_publication_source(None) if enabled() else None
+            if current is None:
+                raise SemanticError(
+                    "publication_unavailable", "No verified publication"
+                )
+            if scope.first is None:
+                raise SemanticError(
+                    "explicit_window_required",
+                    "Select dates inside the verified release",
+                )
+            current.check_phase([scope.phase])
+            current.check_window(scope.first, scope.last)
+            current.load([scope.season])
+
+            def recheck():
+                live = app.state.ask_publication_source(None) if enabled() else None
+                if not enabled():
+                    raise SemanticError("authority_changed", "Serving disabled")
+                if live is None or (live.publication_id, live.evidence.snapshot_id) != (
+                    current.publication_id,
+                    current.evidence.snapshot_id,
+                ):
+                    raise SemanticError("authority_changed", "Selected release changed")
+
+            authorities[scope.season] = {
+                "source": "player_publication",
+                "publication_id": current.publication_id,
+            }
+            return current.evidence, recheck
+        if scope.season not in archives:
+            repo = (
+                None
+                if settings.research_snapshot_path
+                else _warehouse_repository(settings)
+            )
+            archives[scope.season] = _analytics_archive_evidence(
+                settings, repo, scope.season
+            )
+            from app.agent.source_policy import get_source_policy
+
+            policy = get_source_policy(getattr(repo, "source_policy", None))
+            source = "gold_warehouse"
+            if settings.research_snapshot_path:
+                source = "research_snapshot"
+            elif policy and policy.source_mode == "retained_local_review":
+                source = "retained_local_review"
+            authorities[scope.season] = {"source": source}
+        return archives[scope.season], lambda: None
+
+    from app.agent.formulas import formula_metadata_cache
+
+    try:
+        # Same opt-in formula cache as Ask. Without it, every row re-parses formulas.
+        with formula_metadata_cache(settings.ask_formula_cache_enabled):
+            result = execute(payload, resolve)
+        for row in result["results"]:
+            if "release_id" in row:
+                # The legacy release_id identifies the evidence snapshot on this API.
+                row["authority"] = {
+                    **authorities[row["season"]],
+                    "snapshot_id": row["release_id"],
+                    "uses_archive_release_status": False,
+                }
+        return result
+    except SemanticError as error:
+        return {"status": "unavailable", "reason": error.code}
+    except Exception as exc:
+        raise HTTPException(503, "Verified evidence unavailable") from exc

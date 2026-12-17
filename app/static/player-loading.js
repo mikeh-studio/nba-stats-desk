@@ -1,3 +1,4 @@
+import { initializeMetrics } from "./player-metrics.js";
 import { seasonFetch } from "./season.js";
 import { initPlayerContent } from "./workbench.js";
 const content = document.querySelector("#player-content");
@@ -161,6 +162,7 @@ async function load() {
     content.innerHTML = html;
     content.querySelectorAll("script[type='module']").forEach(script => script.remove());
     initPlayerContent();
+    initializeMetrics(document.querySelector("[data-metric-explorer]"));
     const pager = content.querySelector("[data-game-log-pager]");
     if (pager) initGameLog(pager);
     const bio = content.querySelector("[data-player-bio]");

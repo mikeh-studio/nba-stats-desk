@@ -1162,6 +1162,15 @@ def parse_opponent_splits(
     base_agg = _resolve_opponent_aggregation(masked)
     aggregation = reply_agg or base_agg or "average"
     rest, keys, _, unsupported_metrics = _extract_metric_spans(metric_source)
+    # Only the original full box-score family has a split renderer.
+    if any(
+        load_contract().metric(key).operations
+        != ("summary", "rank", "percentile", "game_log")
+        for key in keys
+    ):
+        raise SemanticError(
+            "unsupported_scope", "This rate supports only summaries and comparisons."
+        )
     if unsupported_metrics or _metric_residue(rest) or (metric_reply and not keys):
         raise SemanticError(
             "unsupported_scope",

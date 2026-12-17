@@ -327,7 +327,7 @@ def planning_context(
             api.MetricCapability(
                 m.key,
                 m.aggregations,
-                ("summary", "rank", "percentile", "game_log"),
+                tuple(op for op in m.operations if op != "compare"),
                 bool(m.denominator),
             )
             for m in contract.metrics.values()

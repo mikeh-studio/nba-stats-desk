@@ -664,3 +664,68 @@ source-date cutoff. Count/ratio changes retain their metric conventions; genuine
 incompatible changes, such as a cumulative percentage or a per-game cumulative
 total, require clarification. Recovered browser hints without the complete
 structured series plan require restatement rather than becoming a scalar answer.
+
+## Querying and adding pooled rates
+
+Use the searchable dictionary at `GET /api/analytics/metrics?q=ast%2Fto`. Listed
+operations describe formula support. A typed POST to `/api/analytics/query`
+checks actual coverage and returns a side per scope. Add an optional baseline
+with the same shape. A partial or absent side suppresses the raw difference.
+Explicit windows require both first and last dates. The archive lower bound is
+the first game in the selected season and phase across all teams. The sealed
+selector must cover that full phase. Before sealing, verify that no earlier
+appearances were dropped. Requests starting earlier are withheld. To select
+all covered games, omit both API dates or pass two SQL NULLs. The player
+explorer offers totals and averages where the definition permits both. The active season requires
+an explicit date window inside a verified player publication and a final authority check. The historical API uses the app's research loader. Each result with evidence
+names its source in `authority.source` (normally `gold_warehouse`, or
+`research_snapshot` or `retained_local_review` when configured). The active
+season reports `player_publication` and its publication ID. The API's legacy
+`release_id` is the evidence snapshot ID, also in `authority.snapshot_id`.
+With rich historical serving enabled, each API request goes through the
+serving reader to check the current reference and approval expiry. The API
+cache cannot extend a publication's lifetime. Plain warehouse results can
+be up to two `AGENT_CACHE_TTL_SECONDS` intervals old across the capture and
+API caches. A changed source policy starts a new entry. Snapshot keys include
+device, inode, size, modification time and change time. A file change during
+loading prevents caching that result. Prefer atomic file replacement.
+Cache hits skip capture or file decoding. Query validation still runs.
+The endpoint applies `ASK_FORMULA_CACHE_ENABLED` like Ask does.
+
+Only the SQL function follows `nba_analytics.release_status`. Its release ID
+belongs to the sealed archive. Revoking that release disables SQL results
+independently of the app. API rows report `uses_archive_release_status: false`
+inside `authority`. Coverage and values can differ. Use the SQL function for
+sealed-release requirements and withdraw app evidence separately. Compare
+values across surfaces only after matching their inputs and coverage.
+
+```json
+{"metric":"ast_to","scope":{"player_id":201939,"season":"2025-26","phase":"Regular Season"}}
+```
+
+Ask “What was Stephen Curry's assists per turnover in the 2025-26 regular
+season?” Add a summary and comparison rate by copying the ast_to definition
+in semantic_contract.yml. Use a unique alias, approved components and one
+independent arithmetic test. The ratio pools appearances that contain both
+inputs, including zero turnovers. A zero pooled denominator is unavailable.
+The ratio unit displays percent. Plain rates use scale one. Run
+`python -m app.agent.analytics_sql` and `pytest tests/test_analytics.py`.
+The generated function is deployment SQL. Existing materialized publication
+profiles stay frozen. The new rates compute from authorized appearances only.
+
+For archive setup, stage immutable snapshots under nba_archive with one
+player_game_YYYY_YY table per named season and team_game, each carrying
+release_id and season_type. Preserve minute precision or mark it unknown.
+Verify grain, complete phase coverage, score reconciliation and source rights
+before sealing. Build the analytics views in isolation using
+`--vars '{"enable_archive_analytics": true}'`, test, then install
+contracts/player_metric.sql. Allow analyst access only to approved views
+and routines after testing an account without base table privileges.
+Keep the selector private. Switch only a single verified release per scope,
+disable on revocation, and roll back only to an authorized snapshot.
+The current season is excluded from these views.
+
+```sql
+select * from nba_analytics.player_metric('ast_to','ratio',201939,'2025-26',
+  'Regular Season',NULL,NULL)
+```

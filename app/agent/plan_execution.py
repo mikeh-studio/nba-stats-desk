@@ -235,7 +235,7 @@ def execute_plan(
             query = Query(**args)
             if (
                 query.operation in ("rank", "percentile")
-                and metric.denominator
+                and metric.attempt_field
                 and query.min_attempts is None
             ):
                 raise SemanticError(
