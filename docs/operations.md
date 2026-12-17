@@ -864,7 +864,7 @@ selected generation before any authorized promotion. Never extend deadlines.
 ## Offline warehouse readiness
 
 Keep one private evidence bundle per release and test version. Run
-`python scripts/warehouse_readiness.py bundle.json > review.json` in a private
+`python scripts/warehouse_readiness.py bundle.json --policy policy.json > review.json` in a private
 directory. Exit 2 means invalid input, 1 means hold and 0 means ready for
 operator review. Inspect the exit status before opening the redirected output.
 The command has no service credentials or release authority. It evaluates
@@ -876,7 +876,15 @@ Never commit real evidence. A minimal hold bundle has four fields.
 {"release":"candidate","as_of":"2026-06-30","test_version":"matrix-v1","reviewer":"operator"}
 ```
 
-Use the complete synthetic bundle in tests/test_warehouse_readiness.py for
+Freeze a separate policy from the deployment configuration before evaluation.
+Set release and test_version to match the candidate. Map each enabled planner
+name to reference or model in enabled_planners. In byte_budgets, map every
+SQL case ID to a nonnegative integer limit for the 30 candidate runs combined.
+A missing policy, a roster mismatch or an incomplete budget list holds review.
+One planner is sufficient only if it is the only one enabled. Verify policy
+provenance independently. This local command cannot authenticate its files.
+
+Use the synthetic policy and bundle in tests/test_warehouse_readiness.py for
 the input shape and proof keys. Match the current Eastern date. Freeze ordered
 cases and expected results before running. Number within each group from 01.
 The SQL groups are summary (10), split (4), compare (3) and unavailable (3).
@@ -892,8 +900,10 @@ owner, grain, lineage, use, expiry, consumers and rollback dependencies before
 marking an entry true. Restore a pinned copy, compare the digest and rehearse
 cleanup on a disposable copy. Measure authoring to parity in whole minutes,
 rounded up, excluding deployment. For each SQL case use 30 baseline and 30
-candidate runs with matched cache counts. Investigate and rerun if p95
-increases over 20%. Require zero failed jobs. Record all incident counts
+candidate runs with matched cache counts and at least one uncached trial
+on each side. Require billed bytes within the agreed budget. Investigate
+and rerun if either p95 latency or total billed bytes increases over 20%.
+A zero-byte baseline requires a zero-byte candidate. Require zero failed jobs. Record all incident counts
 explicitly. Omitted evidence retains the historical baseline. An incident
 withdraws the score until reassessment.
 

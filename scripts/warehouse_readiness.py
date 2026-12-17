@@ -63,6 +63,16 @@ class Benchmark(Model):
     candidate: list[Sample]
 
 
+class ReviewPolicy(Model):
+    """Independently frozen before collecting results."""
+
+    release: Name
+    test_version: Name
+    enabled_planners: dict[Name, Literal["reference", "model"]] = Field(min_length=1)
+    # Total billed bytes allowed across all candidate trials, keyed by SQL case.
+    byte_budgets: dict[Name, Count]
+
+
 class Evidence(Model):
     release: Name
     reviewer: Name
@@ -90,7 +100,7 @@ def ids(matrix):
     }
 
 
-def evaluate(e: Evidence, today: date):
+def evaluate(e: Evidence, today: date, policy: ReviewPolicy | None = None):
     checks = {}
 
     def need(key, condition):
@@ -150,7 +160,18 @@ def evaluate(e: Evidence, today: date):
     need("analyst", e.analyst is not None)
     if e.analyst:
         grade("analyst_suite", e.analyst, SQL, 20)
-    need("planners", len(e.planners) > 0)
+    need(
+        "policy",
+        policy is not None
+        and (policy.release, policy.test_version) == (e.release, e.test_version),
+    )
+    need(
+        "planners",
+        policy is not None
+        and policy.enabled_planners == {name: p.kind for name, p in e.planners.items()},
+    )
+    budgets = policy.byte_budgets if policy else {}
+    need("budgets", set(budgets) == ids(SQL))
     for name, planner in e.planners.items():
         need(f"runs/{name}", len(planner.runs) == (3 if planner.kind == "model" else 1))
         for n, run in enumerate(planner.runs, 1):
@@ -182,6 +203,7 @@ def evaluate(e: Evidence, today: date):
                 return {}
             return {
                 "median": statistics.median(times),
+                "uncached": sum(not s.cache_hit for s in samples),
                 "p95": times[math.ceil(0.95 * len(times)) - 1],
                 "cache_hits": sum(s.cache_hit for s in samples),
                 "failed": sum(s.failed for s in samples),
@@ -189,13 +211,23 @@ def evaluate(e: Evidence, today: date):
             }
 
         a, b = summarize(bench.baseline), summarize(bench.candidate)
-        stats[task] = {"baseline": a, "candidate": b}
+        budget = budgets.get(task)
+        stats[task] = {"baseline": a, "candidate": b, "byte_budget": budget}
+        # Check the approved cap and relative cost independently. No division
+        # means a zero-byte baseline cannot hide newly billed scans.
+        need(
+            f"bytes/{task}",
+            bool(a and b)
+            and budget is not None
+            and b["billed_bytes"] <= budget
+            and 5 * b["billed_bytes"] <= 6 * a["billed_bytes"],
+        )
         need(
             f"perf/{task}",
             len(bench.baseline) == len(bench.candidate) == 30
             and not a["failed"]
             and not b["failed"]
-            and a["cache_hits"] == b["cache_hits"]
+            and a["uncached"] == b["uncached"] > 0
             and Decimal(str(b["p95"])) <= Decimal(str(a["p95"])) * Decimal("1.2"),
         )
     blockers = sorted(k for k, v in checks.items() if not v)
@@ -216,11 +248,12 @@ def evaluate(e: Evidence, today: date):
         "classified": [classified, e.expected_datasets],
         "on_time": [sum(e.deadlines.values()), 30],
         "performance": stats,
+        "policy": policy.model_dump() if policy else None,
         "proofs": e.proofs,
     }
 
 
-def parse(text):
+def parse(text, model=Evidence):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -230,18 +263,22 @@ def parse(text):
         return result
 
     json.loads(text, object_pairs_hook=unique)
-    return Evidence.model_validate_json(text)
+    return model.model_validate_json(text)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=argparse.FileType("r"))
+    parser.add_argument("--policy", type=argparse.FileType("r"))
     args = parser.parse_args()
     try:
         evidence = parse(args.bundle.read())
+        policy = parse(args.policy.read(), ReviewPolicy) if args.policy else None
     except ValueError:
         parser.error("Invalid private evidence bundle")
-    report = evaluate(evidence, datetime.now(ZoneInfo("America/New_York")).date())
+    report = evaluate(
+        evidence, datetime.now(ZoneInfo("America/New_York")).date(), policy
+    )
     print(json.dumps(report, indent=2, allow_nan=False))
     return int(bool(report["blockers"]))
 

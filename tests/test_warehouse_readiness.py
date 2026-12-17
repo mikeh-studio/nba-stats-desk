@@ -3,7 +3,16 @@ from datetime import date, timedelta
 
 import pytest
 from pydantic import ValidationError
-from scripts.warehouse_readiness import ASK, SQL, STOPS, Evidence, evaluate, ids, parse
+from scripts.warehouse_readiness import (
+    ASK,
+    SQL,
+    STOPS,
+    Evidence,
+    ReviewPolicy,
+    evaluate,
+    ids,
+    parse,
+)
 
 DAY = date(2026, 6, 30)
 
@@ -44,8 +53,17 @@ def complete():
     )
 
 
+def policy():
+    return ReviewPolicy(
+        release="sealed",
+        test_version="v1",
+        enabled_planners={"local": "model"},
+        byte_budgets=dict.fromkeys(ids(SQL), 1000),
+    )
+
+
 def report(data):
-    return evaluate(parse(json.dumps(data)), DAY)
+    return evaluate(parse(json.dumps(data)), DAY, policy())
 
 
 def test_boundaries_and_incident():
@@ -108,3 +126,67 @@ def test_latency_threshold_inclusive():
     for key, ms in (("baseline", 10.2), ("candidate", 12.24)):
         bench[key] = [dict(bench[key][0], ms=ms)] * 30
     assert report(data)["score"] == 90
+
+
+def test_independent_policy_controls_enabled_planners():
+    e = parse(json.dumps(complete()))
+    assert "policy" in evaluate(e, DAY)["blockers"]
+    p = policy()
+    p.enabled_planners["standalone"] = "reference"
+    assert "planners" in evaluate(e, DAY, p)["blockers"]
+    e.planners["standalone"] = parse(
+        json.dumps(
+            {
+                "kind": "reference",
+                "runs": [{"run_id": "r", "cases": dict.fromkeys(ids(ASK), True)}],
+            }
+        ),
+        type(e.planners["local"]),
+    )
+    assert evaluate(e, DAY, p)["score"] == 90
+    del e.planners["local"]
+    assert "planners" in evaluate(e, DAY, p)["blockers"]
+    del p.enabled_planners["local"]
+    assert evaluate(e, DAY, p)["score"] == 90
+    p.enabled_planners["standalone"] = "model"
+    assert "planners" in evaluate(e, DAY, p)["blockers"]
+
+
+def test_policy_is_bound_to_release_and_suite():
+    e = parse(json.dumps(complete()))
+    p = policy()
+    p.release = "older"
+    assert "policy" in evaluate(e, DAY, p)["blockers"]
+    p = policy()
+    p.test_version = "mismatch"
+    assert "policy" in evaluate(e, DAY, p)["blockers"]
+    p = policy()
+    del p.byte_budgets["summary-01"]
+    assert "budgets" in evaluate(e, DAY, p)["blockers"]
+
+
+@pytest.mark.parametrize(
+    "before,after,cap,cached,passes",
+    [
+        (20, 20000, 1000000, False, False),
+        (20, 20, 599, False, False),
+        (20, 24, 720, False, True),
+        (20, 25, 1000, False, False),
+        (0, 1, 1000, False, False),
+        (0, 0, 0, False, True),
+        (0, 0, 0, True, False),
+    ],
+)
+def test_bytes_and_cache_gate(before, after, cap, cached, passes):
+    e = parse(json.dumps(complete()))
+    p = policy()
+    key = "summary-01"
+    p.byte_budgets[key] = cap
+    for trial in e.performance[key].baseline:
+        trial.cache_hit = cached
+        trial.billed_bytes = before
+    for trial in e.performance[key].candidate:
+        trial.cache_hit = cached
+        trial.billed_bytes = after
+    result = evaluate(e, DAY, p)
+    assert (result["status"] == "ready_for_review") == passes
