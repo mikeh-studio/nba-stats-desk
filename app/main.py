@@ -3126,6 +3126,7 @@ def analytics_query(
     _check_research_rate_limit(request, settings)
     response.headers["Cache-Control"] = "no-store"
     archives = {}
+    authorities = {}
 
     def resolve(scope):
         if scope.season == DEFAULT_SEASON:
@@ -3165,6 +3166,10 @@ def analytics_query(
                 ):
                     raise SemanticError("authority_changed", "Selected release changed")
 
+            authorities[scope.season] = {
+                "source": "player_publication",
+                "publication_id": current.publication_id,
+            }
             return current.evidence, recheck
         if scope.season not in archives:
             repo = (
@@ -3175,10 +3180,28 @@ def analytics_query(
             archives[scope.season] = load_research_evidence(
                 settings, repo, scope.season
             )
+            from app.agent.source_policy import get_source_policy
+
+            policy = get_source_policy(getattr(repo, "source_policy", None))
+            source = "gold_warehouse"
+            if settings.research_snapshot_path:
+                source = "research_snapshot"
+            elif policy and policy.source_mode == "retained_local_review":
+                source = "retained_local_review"
+            authorities[scope.season] = {"source": source}
         return archives[scope.season], lambda: None
 
     try:
-        return execute(payload, resolve)
+        result = execute(payload, resolve)
+        for row in result["results"]:
+            if "release_id" in row:
+                # The legacy release_id identifies the evidence snapshot on this API.
+                row["authority"] = {
+                    **authorities[row["season"]],
+                    "snapshot_id": row["release_id"],
+                    "uses_archive_release_status": False,
+                }
+        return result
     except SemanticError as error:
         return {"status": "unavailable", "reason": error.code}
     except Exception as exc:

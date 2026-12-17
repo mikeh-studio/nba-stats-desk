@@ -87,3 +87,10 @@ def test_archive_window_agrees_with_function(first, last, status):
         db.execute(sql, dict(params, first=None, last="2024-11-03")).fetchone()[0]
         == "unavailable"
     )
+
+    # Revocation removes the selector row even if all fact rows still exist.
+    db.execute("DELETE FROM nba_analytics.release_status")
+    assert (
+        db.execute(sql, dict(params, first=None, last=None)).fetchone()[0]
+        == "unavailable"
+    )
