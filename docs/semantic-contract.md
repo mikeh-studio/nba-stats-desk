@@ -733,6 +733,13 @@ matching `app.agent.shots.Archive` with NBA_SHOT_ARCHIVE_PATH,
 NBA_SHOT_ARCHIVE_SHA256 and a timezone-aware NBA_SHOT_ARCHIVE_UNTIL.
 Leave them unset unless the exact digest has distribution approval. Restrict
 write access to the operator. Remove the pin or file to withdraw access.
+Use immutable regular files on a local filesystem with reliable change metadata.
+Each server process admits one shot query at a time across Ask and the API.
+A concurrent request gets `shot_archive_busy` and can retry. The reader keeps
+one verified parse keyed by path, approval digest, device, inode, size and
+nanosecond modification and change times. It checks this identity and approval
+expiry again before returning. Each query validates current appearance evidence.
+Only identical membership values can reuse the last computed digest.
 The release must cover the season and phase through the matching appearance
 snapshot cutoff. Never infer corner location from season aggregates.
 Regulation clocks use remaining milliseconds within a period. Overtime periods

@@ -292,3 +292,67 @@ def test_rejects_complete_date_pair_and_duplicate_appearance():
     w.rows.append(w.rows[-1].copy())
     with pytest.raises(SemanticError, match="Duplicate"):
         player_result(w.load([SEASON])[1], Archive.model_validate(data), 1)
+
+
+def test_cached_shot_query_rechecks_live_approval_and_evidence(tmp_path, monkeypatch):
+    from app.agent import shots
+
+    w, data = sample()
+    path = tmp_path / "shots.json"
+    path.write_text(json.dumps(data))
+    pin = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_PATH", str(path))
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_SHA256", pin)
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_UNTIL", "2099-01-01T00:00:00Z")
+    shots._read_archive.cache_clear()
+    shots._membership_digest.cache_clear()
+
+    def load():
+        return w.load([SEASON])[1]
+
+    def query(loader=load):
+        return shots.query(SEASON, PHASE, loader, pid=1)
+
+    assert query() == query()
+    assert shots._read_archive.cache_info().misses == 1
+    assert shots._membership_digest.cache_info().hits == 1
+
+    def simultaneous():
+        with pytest.raises(SemanticError) as busy:
+            query(lambda: pytest.fail("second query reached the warehouse"))
+        assert busy.value.code == "shot_archive_busy"
+        return load()
+
+    assert query(simultaneous)["display"] == "44.4%"
+    w.rows[0]["fga"] += 1
+    with pytest.raises(SemanticError):
+        query()
+    w.rows[0]["fga"] -= 1
+
+    def withdraw():
+        monkeypatch.delenv("NBA_SHOT_ARCHIVE_SHA256")
+        return load()
+
+    with pytest.raises(SemanticError):
+        query(withdraw)
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_SHA256", pin)
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_UNTIL", "2000-01-01T00:00:00Z")
+    with pytest.raises(SemanticError):
+        query()
+    monkeypatch.setenv("NBA_SHOT_ARCHIVE_UNTIL", "2099-01-01T00:00:00Z")
+
+    def replace_file():
+        other = tmp_path / "replacement.json"
+        other.write_bytes(b"x" * path.stat().st_size)
+        other.replace(path)
+        return load()
+
+    with pytest.raises(SemanticError):
+        query(replace_file)
+    with pytest.raises(SemanticError):
+        query()
+    path.write_text(json.dumps(data, indent=2))
+    monkeypatch.setenv(
+        "NBA_SHOT_ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    assert query()["display"] == "44.4%"

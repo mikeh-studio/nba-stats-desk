@@ -4,8 +4,11 @@ import hashlib
 import json
 import os
 import re
+import stat
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,26 +73,41 @@ def require(condition):
         )
 
 
-def selected(*, verify_only=False):
-    """Operator configuration is separate from adapter output and caller input."""
-    try:
-        path = Path(os.environ["NBA_SHOT_ARCHIVE_PATH"])
-        deadline = datetime.fromisoformat(os.environ["NBA_SHOT_ARCHIVE_UNTIL"])
-        with path.open("rb") as f:
-            raw = f.read(64 * 1024 * 1024 + 1)
-        digest = hashlib.sha256(raw).hexdigest()
-        require(
-            len(raw) <= 64 * 1024 * 1024
-            and digest == os.environ["NBA_SHOT_ARCHIVE_SHA256"]
-            and utc_timestamp() < deadline
-        )
-        archive = None if verify_only else Archive.model_validate_json(raw)
-        require(utc_timestamp() < deadline)
-        return digest, archive
-    except (KeyError, OSError, ValueError, TypeError) as exc:
-        raise SemanticError(
-            "unsupported_coverage", "Approved shot archive unavailable"
-        ) from exc
+_MAX_BYTES = 64 * 1024 * 1024
+_query_slot = Lock()
+
+
+def _identity(info):
+    require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= _MAX_BYTES)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _selection():
+    """Always check the live operator approval, including on cache hits."""
+    path = Path(os.environ["NBA_SHOT_ARCHIVE_PATH"])
+    digest = os.environ["NBA_SHOT_ARCHIVE_SHA256"]
+    deadline = datetime.fromisoformat(os.environ["NBA_SHOT_ARCHIVE_UNTIL"])
+    identity = _identity(path.stat())
+    require(utc_timestamp() < deadline)
+    return path, digest, identity
+
+
+@lru_cache(maxsize=1)
+def _read_archive(path, digest, identity):
+    with path.open("rb") as f:
+        require(_identity(os.fstat(f.fileno())) == identity)
+        raw = f.read(_MAX_BYTES + 1)
+        require(_identity(os.fstat(f.fileno())) == identity)
+    require(len(raw) == identity[2] and hashlib.sha256(raw).hexdigest() == digest)
+    return Archive.model_validate_json(raw)
+
+
+@lru_cache(maxsize=1)
+def _membership_digest(rows):
+    # Key by the exact current values, never just a mutable snapshot label.
+    return hashlib.sha256(
+        json.dumps(sorted(rows), separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def player_result(evidence, archive, pid):
@@ -113,12 +131,9 @@ def player_result(evidence, archive, pid):
             counts = [r.get(k) for k in ("fga", "fgm", "fg3a", "fg3m")]
             require(all(type(v) in (int, float) and v == int(v) for v in counts))
             membership.append(
-                [gid, r["game_date"], player, r["team_abbr"], *map(int, counts)]
+                (gid, r["game_date"], player, r["team_abbr"], *map(int, counts))
             )
-    digest = hashlib.sha256(
-        json.dumps(sorted(membership), separators=(",", ":")).encode()
-    ).hexdigest()
-    require(digest == archive.membership_sha256)
+    require(_membership_digest(tuple(membership)) == archive.membership_sha256)
     games = {g.game_id: g for g in archive.games}
     require(
         set(games) == set(facts)
@@ -182,7 +197,25 @@ def player_result(evidence, archive, pid):
 
 
 def query(season, phase, loader, *, pid=None, name=None):
-    digest, archive = selected()
+    if not _query_slot.acquire(blocking=False):
+        raise SemanticError("shot_archive_busy", "Shot query busy. Try again shortly.")
+    try:
+        selection = _selection()
+        archive = _read_archive(*selection)
+        result = _compute(season, phase, loader, archive, pid, name)
+        require(_selection() == selection)
+        return {**result, "event_release": selection[1]}
+    except SemanticError:
+        raise
+    except (KeyError, OSError, ValueError, TypeError) as exc:
+        raise SemanticError(
+            "unsupported_coverage", "Approved shot archive unavailable"
+        ) from exc
+    finally:
+        _query_slot.release()
+
+
+def _compute(season, phase, loader, archive, pid, name):
     require(
         (season, phase) == (archive.season, archive.phase)
         and season in SEASONS
@@ -203,9 +236,7 @@ def query(season, phase, loader, *, pid=None, name=None):
                 "clarification_required", "Specify one full player name"
             )
         pid = resolved["matches"][0]["player_id"]
-    result = player_result(evidence, archive, pid)
-    require(selected(verify_only=True)[0] == digest)
-    return {**result, "event_release": digest}
+    return player_result(evidence, archive, pid)
 
 
 def ask(question, warehouse, conversation_id):
