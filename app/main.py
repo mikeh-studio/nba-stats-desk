@@ -417,6 +417,12 @@ async def _lifespan(application: FastAPI):
     _configure_weekly_snapshot(application)
     _start_cache_prewarm()
     if not workspaces.enabled():
+        if os.getenv("NBA_WORKSPACES") == "local":
+            logging.getLogger(__name__).warning(
+                "Private workspaces stay disabled: %s. The pilot keeps state "
+                "in one process.",
+                workspaces.shared_deployment_reason(),
+            )
         yield
         return
     import asyncio

@@ -23,6 +23,8 @@ def pilot(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(ws, "store", ws.Store())
     monkeypatch.setenv("NBA_WORKSPACES", "local")
+    for name in ("WEB_CONCURRENCY", *ws._SHARED_HOST_MARKERS):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NBA_WORKSPACE_WRITES", "1")
     path = tmp_path / "snapshot.json"
     rows = [
@@ -263,3 +265,50 @@ def test_snapshot_replaced_during_session_check(pilot, monkeypatch):
     monkeypatch.setattr(ws.Principal, "recheck", replace_source)
     assert pilot("/agent", {"grant": ticket["grant"]}).status_code == 409
     assert not ws.store.spaces
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [("WEB_CONCURRENCY", "2"), ("WEB_CONCURRENCY", "many"), ("K_SERVICE", "web")],
+)
+def test_pilot_refuses_multi_process_deployments(pilot, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    assert ws.shared_deployment_reason()
+    assert not ws.enabled()
+    assert pilot("/grants", task()).status_code == 404
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    assert ws.enabled()
+    assert pilot("/grants", task()).status_code == 200
+
+
+def test_source_is_hashed_and_parsed_once_per_file_version(pilot, monkeypatch):
+    import os
+    from pathlib import Path
+
+    parses = []
+    original = ws.snapshot_evidence
+    monkeypatch.setattr(
+        ws, "snapshot_evidence", lambda data: parses.append(1) or original(data)
+    )
+    ws._verified_source.cache_clear()
+    for key in ("request-01", "request-02"):
+        ticket = pilot("/grants", task(key)).json()
+        assert pilot("/agent", {"grant": ticket["grant"]}).status_code == 200
+    wid = pilot().json()["workspaces"][0]["id"]
+    assert pilot(f"/{wid}/reproduce", {}).json()["status"] == "matched"
+    assert len(parses) == 1
+
+    # Approval and expiry are rechecked on every cache hit.
+    monkeypatch.setenv("NBA_WORKSPACE_UNTIL", "2000-01-01T00:00:00Z")
+    assert pilot(f"/{wid}").status_code == 409
+    monkeypatch.setenv("NBA_WORKSPACE_UNTIL", "2099-01-01T00:00:00Z")
+    assert pilot(f"/{wid}").status_code == 200
+
+    # A replaced file is hashed again and rejected against the approved digest.
+    path = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"])
+    replacement = path.with_name("replacement.json")
+    replacement.write_bytes(path.read_bytes().replace(b"Example", b"Exampla"))
+    replacement.replace(path)
+    assert pilot(f"/{wid}").status_code == 409
+    assert len(parses) == 1
