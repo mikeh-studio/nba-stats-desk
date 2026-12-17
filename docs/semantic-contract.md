@@ -713,6 +713,11 @@ select * from nba_analytics.player_metric('ast_to','ratio',201939,'2025-26',
 
 ## Opt-in archive shot events
 
+Both readers require the complete set of phase game IDs and dates, with
+exactly one inventory record per game. Missing, duplicate, extra or misdated
+records withhold the release even outside a player's last ten appearances.
+Shot totals and reconciliation checks apply to the games used for the answer.
+
 An operator may pin an independently verified, immutable historical JSON file
 matching `app.agent.shots.Archive` with NBA_SHOT_ARCHIVE_PATH,
 NBA_SHOT_ARCHIVE_SHA256 and a timezone-aware NBA_SHOT_ARCHIVE_UNTIL.

@@ -20,12 +20,23 @@ with chosen as (
  having sum(delta)<>0
 ), verified as (
  select * from chosen except distinct select * from changed
-), inventory as (
- select c.season,c.season_type,c.release_id,c.event_release,c.game_id,c.game_date
+), supplied as (
+ select c.season,c.season_type,c.release_id,c.event_release,c.game_id,c.game_date,c.reconciled
  from `nba_archive.shot_games` c join verified using(season,season_type,release_id,event_release)
- join {{ ref('release_status') }} using(season,season_type,release_id)
- qualify count(*) over (partition by season,season_type,release_id,game_id)=1
-   and reconciled is true and c.game_date between coverage_start and data_through
+), inventory_delta as (
+ -- Match the complete game inventory before examining any player's window.
+ select season,season_type,release_id,event_release from (
+   select distinct season,season_type,release_id,event_release,game_id,game_date,1 delta from actual
+   union all
+   select season,season_type,release_id,event_release,game_id,game_date,-1 delta from supplied
+ ) group by season,season_type,release_id,event_release,game_id
+ having count(*)<>2 or count(game_date)<>2 or sum(delta)<>0 or min(game_date)<>max(game_date)
+), complete_inventory as (
+ select * from verified except distinct select * from inventory_delta
+), inventory as (
+ select season,season_type,release_id,event_release,game_id,game_date
+ from supplied join complete_inventory using(season,season_type,release_id,event_release)
+ where reconciled is true
 ), events as (
  select e.*,
    count(*) over (partition by season,season_type,release_id,event_release,game_id,event_id) copies
