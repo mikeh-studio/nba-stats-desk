@@ -294,7 +294,12 @@ def test_source_is_hashed_and_parsed_once_per_file_version(pilot, monkeypatch):
     ws._verified_source.cache_clear()
     for key in ("request-01", "request-02"):
         ticket = pilot("/grants", task(key)).json()
-        assert pilot("/agent", {"grant": ticket["grant"]}).status_code == 200
+        result = pilot("/agent", {"grant": ticket["grant"]})
+        assert result.status_code == 200
+        size = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"]).stat().st_size
+        assert result.json()["run"]["bytes_read"] == (
+            size if key == "request-01" else 0
+        )
     wid = pilot().json()["workspaces"][0]["id"]
     assert pilot(f"/{wid}/reproduce", {}).json()["status"] == "matched"
     assert len(parses) == 1
@@ -312,3 +317,55 @@ def test_source_is_hashed_and_parsed_once_per_file_version(pilot, monkeypatch):
     replacement.replace(path)
     assert pilot(f"/{wid}").status_code == 409
     assert len(parses) == 1
+
+
+def test_pilot_refuses_spawned_uvicorn_workers(pilot, monkeypatch):
+    # Uvicorn's explicit --workers flag need not set WEB_CONCURRENCY.
+    monkeypatch.setattr(ws, "parent_process", lambda: object(), raising=False)
+    assert not ws.enabled()
+    assert pilot("/grants", task()).status_code == 404
+
+
+def test_overlapping_first_runs_verify_once(pilot, monkeypatch):
+    import os
+    from pathlib import Path
+
+    ws._verified_source.cache_clear()
+    entered, overlap = Event(), Event()
+    parses = []
+    original = ws.snapshot_evidence
+
+    def parse(data):
+        parses.append(data["sha256"])
+        if len(parses) == 1:
+            entered.set()
+            overlap.wait(timeout=1)
+        else:
+            overlap.set()
+        return original(data)
+
+    monkeypatch.setattr(ws, "snapshot_evidence", parse)
+    grants = [pilot("/grants", task(f"request-0{i}")).json()["grant"] for i in (1, 2)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(pilot, "/agent", {"grant": grants[0]})
+        assert entered.wait(timeout=5)
+        b = pool.submit(pilot, "/agent", {"grant": grants[1]})
+        responses = [a.result(), b.result()]
+    assert [r.status_code for r in responses] == [200, 200]
+    assert len(parses) == 1
+    size = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"]).stat().st_size
+    assert sorted(r.json()["run"]["bytes_read"] for r in responses) == [0, size]
+
+
+def test_approval_withdrawn_during_parse(pilot, monkeypatch):
+    ws._verified_source.cache_clear()
+    original = ws.snapshot_evidence
+
+    def withdraw(data):
+        monkeypatch.delenv("NBA_WORKSPACE_SHA256")
+        return original(data)
+
+    monkeypatch.setattr(ws, "snapshot_evidence", withdraw)
+    with pytest.raises(ws.HTTPException) as error:
+        ws.read_source()
+    assert error.value.status_code == 409

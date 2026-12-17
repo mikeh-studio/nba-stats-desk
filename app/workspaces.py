@@ -14,6 +14,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
+from multiprocessing import parent_process
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -37,6 +38,10 @@ _SHARED_HOST_MARKERS = ("K_SERVICE", "DYNO")
 
 def shared_deployment_reason():
     """Why this process cannot hold the single in-memory store, or None."""
+    # Uvicorn spawns each worker even when --workers is supplied only on
+    # the command line. No child can safely own this process-local store.
+    if parent_process() is not None:
+        return "A spawned worker cannot own the workspace store"
     try:
         workers = int(os.getenv("WEB_CONCURRENCY") or "1")
     except ValueError:
@@ -171,8 +176,12 @@ def approval(expected=None):
         raise HTTPException(409, "Source unavailable") from exc
 
 
+# Keep I/O separate from the store lock so a slow parse cannot block cancel.
+_SOURCE_LOCK = threading.Lock()
+
+
 class Source(NamedTuple):
-    size: int
+    bytes_read: int
     evidence: Any  # None when the approved bytes are not valid evidence
 
 
@@ -224,17 +233,24 @@ def read_source(expected=None):
     or the approved digest changes.
     """
     try:
-        path = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"])
-        digest = os.environ["NBA_WORKSPACE_SHA256"]
-        until = datetime.fromisoformat(os.environ["NBA_WORKSPACE_UNTIL"])
-        check(
-            (expected is None or digest == expected)
-            and datetime.now(timezone.utc) < until,
-            409,
-            "Source changed or expired",
-        )
-        source = _verified_source(path, digest, _identity(path.stat()))
-        return source, digest, until.timestamp()
+        # lru_cache alone permits simultaneous misses. Check the current
+        # approval after waiting and again after potentially expensive I/O.
+        with _SOURCE_LOCK:
+            digest, deadline = approval(expected)
+            path = Path(os.environ["NBA_WORKSPACE_SNAPSHOT"])
+            identity = _identity(path.stat())
+            hits = _verified_source.cache_info().hits
+            source = _verified_source(path, digest, identity)
+            if _verified_source.cache_info().hits != hits:
+                source = source._replace(bytes_read=0)
+            check(
+                path == Path(os.environ["NBA_WORKSPACE_SNAPSHOT"])
+                and _identity(path.stat()) == identity,
+                409,
+                "Source changed or expired",
+            )
+            _, current_deadline = approval(digest)
+            return source, digest, min(deadline, current_deadline)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise HTTPException(409, "Source unavailable") from exc
 
@@ -472,7 +488,7 @@ class Store:
             task = g["task"]
             data = calculate(source, task.plan)
             user.recheck()
-            read_source(digest)
+            verified, _, _ = read_source(digest)
             with self.lock:
                 self.active(user, gid)
                 check(
@@ -496,7 +512,7 @@ class Store:
                     hash=fingerprint(data),
                     artifact=data,
                     until=min(deadline, self.clock() + 86400),
-                    bytes_read=source.size,
+                    bytes_read=source.bytes_read + verified.bytes_read,
                     changed=None
                     if not previous
                     else previous["source"] != digest
