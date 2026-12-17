@@ -97,6 +97,8 @@ UNION ALL
 SELECT 'points_created' AS metric_key, 'average' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN (SUM(pts) + (2 * SUM(ast))) END AS numerator, CASE WHEN COUNT(*)>0 THEN COUNT(*) END AS denominator FROM scoped WHERE ast IS NOT NULL AND pts IS NOT NULL) t
 UNION ALL
 SELECT 'ast_to' AS metric_key, 'ratio' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(ast) END AS numerator, CASE WHEN COUNT(*)>0 THEN SUM(tov) END AS denominator FROM scoped WHERE ast IS NOT NULL AND tov IS NOT NULL) t
+UNION ALL
+SELECT 'three_point_attempt_rate' AS metric_key, 'ratio' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(fg3a) END AS numerator, CASE WHEN COUNT(*)>0 THEN SUM(fga) END AS denominator FROM scoped WHERE fg3a IS NOT NULL AND fga IS NOT NULL) t
 ), selected AS (
   SELECT * FROM computed WHERE metric_key=p_metric AND aggregation=p_aggregation
 ), result AS (

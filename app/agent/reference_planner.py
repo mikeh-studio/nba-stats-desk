@@ -91,7 +91,7 @@ def _query(bits, *, name=None, scope=None, ranking=False):
         else "average",
         player_name=name,
         min_games=int(bits["minimum"]) if bits.get("minimum") else None,
-        direction=("lower" if metric == "tov" else "higher") if ranking else None,
+        direction=load_contract().metric(metric).direction if ranking else None,
         limit=int(bits.get("limit") or 10),
         aggregation_source="explicit" if bits.get("mode") else "planner_selected",
     )
@@ -244,9 +244,21 @@ class ReferenceProvider:
                     ),
                 ),
             )
+        # Accept small written list sizes and either placement of "total".
+        sizes = "one two three four five six seven eight nine ten".split()
+        rank_text = re.sub(
+            r"^top (" + "|".join(sizes) + r") players by ",
+            lambda m: f"top {sizes.index(m[1]) + 1} players by ",
+            text,
+        )
+        rank_text = re.sub(
+            rf"^(top \d+ players by )total ({_SIMPLE_COUNT_METRIC}) (?=in |for |during )",
+            r"\1\2 total ",
+            rank_text,
+        )
         ranking = re.fullmatch(
             rf"top (?P<limit>\d+) players by (?P<metric>{_METRIC})(?: {_MODE})? {_PERIOD}(?:,? (?:minimum|with at least) (?P<minimum>\d+) games)?",
-            text,
+            rank_text,
         )
         if ranking:
             bits = ranking.groupdict()

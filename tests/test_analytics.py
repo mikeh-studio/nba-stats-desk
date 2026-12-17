@@ -203,3 +203,124 @@ def test_empty_components_excluded_from_membership():
     row = execute(req, lambda s: (e, lambda: None))["results"][0]
     assert row["valid_digest"] != row["observed_digest"]
     assert row["valid_games"] == 2
+
+
+def test_attempt_share_is_pooled_across_appearances():
+    e = sample()
+    for r, (fg3a, fga) in zip(e.rows, [(1, 2), (2, 8), (None, 5)]):
+        r.update(fg3a=fg3a, fga=fga)
+    req = MetricRequest(
+        metric="three_point_attempt_rate", scope=Scope(player_id=1, season="2024-25")
+    )
+
+    def query():
+        return execute(req, lambda _: (e, lambda: None))["results"][0]
+
+    row = query()
+    assert (row["status"], row["display"], row["valid_games"]) == (
+        "partial",
+        "30.0%",
+        2,
+    )
+    for r in e.rows:
+        r.update(fg3a=0, fga=0)
+    assert query()["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "phrase", ["three point attempt rate", "three-point attempt rate", "3PAr"]
+)
+def test_ask_attempt_rate(phrase):
+    w = source()
+    for r in w.rows:
+        r.update(fg3a=4, fga=11, fgm=3, fg3m=1)
+    a = agent(w)
+    answer = a.answer(
+        f"What was Alex Example's {phrase} in the 2024-25 regular season?"
+    )
+    assert "36.4%" in answer["answer"] and "%%" not in answer["answer"]
+    assert answer["claim_validation"]["error_count"] == 0
+    row = answer["semantic_evidence"]["rows"][0]
+    assert row["value"] == pytest.approx(4 / 11) and row["rank"] is None
+    assert not a.answer(f"Top 5 players by {phrase} in the 2024-25 regular season")[
+        "tables"
+    ]
+
+
+@pytest.mark.parametrize("metric", ["3PAr", "three-point attempt rate", "AST/TO"])
+def test_no_substitution_of_general_scorecards(metric):
+    w = source()
+    for r in w.rows:
+        r.update(fg3a=3 + r["player_id"], fga=11, fg3m=1, fgm=4, ast=8, tov=3)
+    reply = agent(w).answer(
+        f"Compare Alex Example and Blair Sample by {metric} in the 2024-25 regular season"
+    )
+    assert reply["status"] == "ok", reply["answer"]
+    section = reply["semantic_evidence"]["comparison_sections"][0]
+    assert section["key"] == "requested"
+    assert reply["answer"].startswith(section["description"])
+    assert reply["claim_validation"]["error_count"] == 0
+    if metric == "AST/TO":
+        assert "2.667" in section["description"]
+    else:
+        assert "36.4%" in section["description"] and "45.5%" in section["description"]
+
+
+def test_total_comparison_and_partial_inputs():
+    w = source()
+    for r in w.rows:
+        r.update(ast=2)
+    q = "Compare total assists for Alex Example and Blair Sample in the 2024-25 regular season"
+
+    def detail():
+        reply = agent(w).answer(q)
+        return reply["semantic_evidence"]["comparison_sections"][0]["metrics"][0]
+
+    row = detail()
+    assert row["left"]["value"] == 14 and row["right"]["value"] == 4
+    for r in w.rows:
+        if r["player_id"] == 1:
+            r.update(ast=None)
+    row = detail()
+    assert row["left"]["value"] is None and "withheld" in row["comparison"]
+
+
+def test_ask_attempt_rate_season_comparison():
+    answer = agent(source()).answer(
+        "Compare Alex Example's three point attempt rate in the 2024-25 regular season versus the 2023-24 regular season."
+    )
+    assert answer["status"] == "ok"
+    assert "30.0%" in answer["answer"] and "33.3%" in answer["answer"]
+    assert answer["claim_validation"]["error_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "phrase,key",
+    [
+        ("3-point attempts", "fg3a"),
+        ("3-pointers made", "fg3m"),
+        ("two-point attempts", None),
+        ("touches", None),
+    ],
+)
+def test_comparison_requires_whole_metric(phrase, key):
+    reply = agent(source()).answer(
+        f"Compare Alex Example and Blair Sample by total {phrase} in the 2024-25 regular season"
+    )
+    if key:
+        row = reply["semantic_evidence"]["comparison_sections"][0]["metrics"][0]
+        assert row["metric_key"] == key
+    else:
+        assert reply["status"] != "ok" and not reply["tables"]
+
+
+def test_rate_suggestions_replace_the_original_metric():
+    a = agent(source())
+    rate = a.answer(
+        "Compare Alex Example and Blair Sample by 3PAr in the 2024-25 regular season"
+    )
+    assert len(rate["followups"]) == 2
+    assert "attempt rate" in rate["semantic_evidence"]["context_question"]
+    for suggestion in rate["followups"]:
+        assert "attempt rate" not in suggestion
+        assert a.answer(suggestion)["status"] == "ok"

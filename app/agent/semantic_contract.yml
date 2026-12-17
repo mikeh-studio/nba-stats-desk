@@ -311,3 +311,16 @@ metrics:
     operations: [summary, compare]
     game_log_key: null
     tier: 5
+  three_point_attempt_rate:
+    version: 1
+    label: Three-point attempt rate
+    aliases: ["three point attempt rate", "three-point attempt rate", "3PAr"]
+    description: Share of field goal attempts taken from three. Divide total three-point attempts by total field goal attempts over the same appearances.
+    numerator: fg3a
+    denominator: fga
+    unit: ratio
+    direction: higher
+    decimals: 1
+    operations: [summary, compare]
+    game_log_key: null
+    tier: 5

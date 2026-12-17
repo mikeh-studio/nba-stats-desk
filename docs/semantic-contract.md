@@ -739,3 +739,15 @@ numeric player ID, team abbreviation, FGA, FGM, 3PA and 3PM. Include every
 appearance, even with zero shots. Stage those exact rows in
 `nba_archive.shot_membership` with season, season_type, release_id and
 event_release. Any inventory difference holds the phase.
+
+### Three-point attempt rate
+
+Search for `3PAr` or ask “What was Stephen Curry's three-point attempt rate
+in the 2025-26 regular season?” The typed metric key is
+`three_point_attempt_rate`. Pool attempts over appearances with both fields
+and divide summed three-point attempts by summed field goal attempts.
+For 1 of 2 and 2 of 8 the result is 0.30, displayed as 30.0%. This describes
+shot selection. Three-point accuracy instead divides makes by three-point
+attempts. Ask supports comparisons of two seasons for one player and two players in a shared season. The comparison table shows the requested pooled rate and coverage. Rankings are withheld.
+When adding another tier, or extending a tier, update the explicit catalog
+inventory in tests/test_agent_tools.py and regenerate both SQL and JSON.

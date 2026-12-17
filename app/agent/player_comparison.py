@@ -220,6 +220,104 @@ def comparison_scope(question, season, today=None, *, playoff_round=None):
     return scope
 
 
+def requested_section(question, contract, games, names):
+    """Compute explicit pooled rates and totals on each side's selected game IDs."""
+    from app.agent.catalog import load_semantic_catalog
+    from app.agent.scope_policy import explicit_aggregation, explicit_metric_mentions
+
+    normalized = re.sub(r"\b3[ -]?point", "three point", question, flags=re.I)
+    normalized = re.sub(
+        r"\bthree[ -]pointers? made\b|\bthree[ -]point (?:field goals )?made\b",
+        "3pm",
+        normalized,
+        flags=re.I,
+    )
+    normalized = re.sub(
+        r"\bthree[ -]pointers? attempted\b|\bthree[ -]point field goals attempted\b",
+        "3pa",
+        normalized,
+        flags=re.I,
+    )
+    keys = explicit_metric_mentions(normalized)
+    mode = explicit_aggregation(normalized)
+    if mode == "total":
+        # Demand an exact named total. A partial alias like "point" inside
+        # "two-point attempts" must never become a points comparison.
+        phrase = re.search(
+            r"\b(?:total|sum of) (.+?)(?=\s+(?:for|in|from|during|over|between|this|last|through|on)\b|[.?!,]|$)",
+            normalized,
+            re.I,
+        )
+        selected = load_semantic_catalog().resolve_metric(phrase[1]) if phrase else None
+        if selected is None or keys != {selected.key}:
+            raise SemanticError(
+                "clarification_required",
+                "Specify one total, such as total points or total three-point attempts.",
+            )
+    requested = [contract.metrics[k] for k in sorted(keys) if k in contract.metrics]
+    rates = [m for m in requested if m.denominator and "game_log" not in m.operations]
+    if not rates and mode != "total":
+        return None
+    if (
+        len(requested) != 1
+        or (rates and (mode or "compare" not in rates[0].operations))
+        or (not rates and "total" not in requested[0].aggregations)
+    ):
+        raise SemanticError(
+            "clarification_required",
+            "Choose one supported total or pooled rate for this comparison.",
+        )
+    metric = requested[0]
+    unit = (
+        "percent"
+        if metric.unit == "ratio"
+        else "total"
+        if not rates
+        else metric.label.lower()
+    )
+    label = metric.label if rates else f"Total {metric.label}"
+    sides = []
+    display = []
+    for name, rows in zip(names, games):
+        summary = aggregate(rows, metric, "ratio" if rates else "total")
+        value = summary["display_value"]
+        complete = value is not None and not summary["missing_component_games"]
+        sides.append(
+            {
+                **summary,
+                "raw_value": summary["value"],
+                "value": value if complete else None,
+                "requested_decimals": metric.decimals,
+            }
+        )
+        shown = (
+            (f"{value:.{metric.decimals}f}" + ("%" if unit == "percent" else ""))
+            if complete
+            else "unavailable"
+        )
+        display.append(
+            f"{name} {shown} ({summary['valid_games']} of {summary['observed_games']} games)"
+        )
+    detail = dict(
+        key="requested_" + metric.key,
+        metric_key=metric.key,
+        version=metric.version,
+        label=label,
+        unit=unit,
+        left=sides[0],
+        right=sides[1],
+        comparison="Same scope"
+        if all(s["value"] is not None for s in sides)
+        else "Comparison withheld due to incomplete inputs or an undefined value",
+    )
+    return dict(
+        key="requested",
+        title="Requested metric",
+        description=label + " • " + " vs ".join(display),
+        metrics=[detail],
+    )
+
+
 @timed("comparison")
 def build_comparison(question, evidence, players, scope, selected=None, choices=None):
     from app.agent.game_filters import (
@@ -323,6 +421,7 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
             "unsupported_coverage", "No phase coverage for these dates."
         )
     contract = load_contract()
+    games = []
     profiles = []
     for player, summary in zip(resolved, summaries):
         player_evidence = summary["semantic_evidence"]
@@ -337,6 +436,7 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
             <= date.fromisoformat(str(r["game_date"]))
             <= scope["end"]
         ]
+        games.append(rows)
         minutes = aggregate(rows, contract.metric("min"), "total")
         complete = bool(rows) and not minutes["missing_component_games"]
         profiles.append(
@@ -408,6 +508,10 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
             + ". "
             + section["description"],
         )
+    requested = requested_section(question, contract, games, names)
+    if requested:
+        sections.insert(0, requested)
+        paragraphs.insert(0, requested["description"])
     if any(s["status"] == "no_observations" for s in summaries):
         paragraphs.insert(
             0,
@@ -421,8 +525,16 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
         else " + ".join(scope["phases"])
     )
     canonical = f"{names[0]} vs {names[1]} from {scope['start']} through {scope['end']} ({phase_label})"
+    shared_scope = canonical
+    if requested:
+        detail = requested["metrics"][0]
+        canonical += " by " + (
+            ("total " if detail["unit"] == "total" else "")
+            + contract.metric(detail["metric_key"]).label
+        )
     if note := filter_question(scope):
         canonical += " " + note
+        shared_scope += " " + note
     return {
         "status": "ok"
         if all(s["status"] == "ok" for s in summaries)
@@ -436,8 +548,8 @@ def build_comparison(question, evidence, players, scope, selected=None, choices=
         "tables": [{"title": "Player comparison", "columns": [], "rows": []}],
         "charts": [],
         "followups": [
-            canonical + ". Compare points.",
-            canonical + ". Compare assists.",
+            shared_scope + ". Compare points.",
+            shared_scope + ". Compare assists.",
         ],
         "metric_definitions": summaries[0]["metric_definitions"],
         "assumptions": [

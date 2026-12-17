@@ -48,3 +48,26 @@ for (const width of [1280,390]) {
     expect(result.status).toBe("invalid");
   });
 }
+
+test("requested comparison leads the response and retains rate precision", async ({page}) => {
+  await page.goto("/ask");
+  const data = comparisonFixture();
+  const side = value => ({value, requested_decimals: 3, valid_games: 3, observed_games: 3, missing_component_games: 0});
+  data.semantic_evidence.comparison_sections.unshift({
+    key: "requested", title: "Requested metric", description: "Assists per turnover • Alex 2.667 vs Blair 2.250",
+    metrics: [{key: "requested_ast_to", label: "Assists per turnover", unit: "assists per turnover",
+      left: side(2.667), right: side(2.25), comparison: "Same scope"}],
+  });
+  await page.evaluate(async payload => {
+    const c = await import("/static/ask_comparison.js");
+    const a = await import("/static/ask_claim_bindings.js");
+    const view = c.comparisonPresentation(payload);
+    document.body.innerHTML = c.comparisonAnswer(view) + '<section id="comparison-tables">' + c.comparisonTables(view) + '</section>';
+    const result = a.bindRenderedClaims(document.querySelector("#comparison-tables"), payload, "comparison");
+    if (result.errors.length) throw Error(JSON.stringify(result.errors));
+  }, data);
+  await expect(page.locator(".verdict-text")).toContainText("Assists per turnover");
+  const row = page.locator('[data-comparison-section="requested"] tbody');
+  await expect(row).toContainText("2.667");
+  await expect(row).toContainText("2.250");
+});
