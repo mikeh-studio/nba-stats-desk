@@ -47,8 +47,16 @@ def test_expanded_metrics_rank_and_summary_parity(prepared, metric, phase):
                 operation=op,
                 player_id=1 if op != "rank" else None,
                 min_games=1,
-                min_attempts=1 if m.denominator else None,
+                min_attempts=1 if m.attempt_field else None,
             )
+            if op not in m.operations:
+                from app.agent.semantics import SemanticError
+
+                with pytest.raises(SemanticError):
+                    run_query(evidence, q)
+                with pytest.raises(SemanticError):
+                    pub.run_expanded(q, now=NOW)
+                continue
             assert pub.run_expanded(q, now=NOW) == run_query(evidence, q)
 
 

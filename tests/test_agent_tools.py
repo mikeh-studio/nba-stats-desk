@@ -444,6 +444,7 @@ def test_metric_tiers_assign_every_metric_a_tier() -> None:
         "pts_per36",
         "ast_per36",
         "fantasy_proxy_weighted",
+        "ast_to",
     )
 
 
