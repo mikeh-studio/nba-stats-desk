@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.agent import shots
 from app.agent.catalog import load_semantic_catalog
 from app.agent.semantics import Query, SemanticError, _number, load_contract, run_query
-from app.seasons import SEASONS, season_bounds
+from app.seasons import DEFAULT_SEASON, SEASONS, season_bounds
 
 
 class Scope(BaseModel):
@@ -121,6 +121,22 @@ def execute(request: MetricRequest, resolve):
             through = evidence.data_through.get((scope.season, scope.phase))
             if not through or (scope.last and str(scope.last) > through):
                 raise SemanticError("unsupported_coverage", "Outside coverage")
+            if scope.first and scope.season != DEFAULT_SEASON:
+                # Archive bounds apply to the whole phase, never a player's debut.
+                # Current releases have their own verified window in the resolver.
+                first_game = min(
+                    (
+                        str(r["game_date"])
+                        for r in evidence.rows
+                        if (r["season"], r["season_type"])
+                        == (scope.season, scope.phase)
+                    ),
+                    default=None,
+                )
+                if not first_game or str(scope.first) < first_game:
+                    raise SemanticError(
+                        "unsupported_coverage", "Before archive coverage"
+                    )
             answer = run_query(evidence, q)
             if not answer["rows"]:
                 raise SemanticError("no_observations", "No appearances")

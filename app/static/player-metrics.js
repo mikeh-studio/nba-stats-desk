@@ -12,6 +12,18 @@ export function initializeMetrics(box) {
     info.textContent = "";
     meter.hidden = true;
   };
+  const metricInput = form.elements.metric;
+  const operation = form.elements.aggregation;
+  function updateOptions() {
+    const key = metricInput.value.trim().toLowerCase();
+    const options = choices.get(key)?.aggregations || [];
+    operation.replaceChildren(...options.map(value =>
+      new Option(({total: "Total", average: "Per game", ratio: "Ratio"})[value] || value, value)));
+    if (["ppg", "mpg"].includes(key) && options.includes("average")) operation.value = "average";
+    operation.disabled = options.length < 2;
+    form.querySelector("[data-aggregation]").hidden = operation.disabled;
+  }
+  metricInput.addEventListener("input", updateOptions);
   form.addEventListener("input", clear);
   box.addEventListener("toggle", async () => {
     if (!box.open || choices.size || button.disabled) return;
@@ -25,6 +37,7 @@ export function initializeMetrics(box) {
         for (const key of [m.key, m.label, ...m.aliases]) choices.set(key.toLowerCase(), m);
       }
       choices.set("fantasy", choices.get("fantasy_proxy_weighted"));
+      updateOptions();
     } catch {
       info.textContent = "Metric dictionary unavailable. Reopen to retry.";
     } finally { button.disabled = false; }
@@ -36,7 +49,11 @@ export function initializeMetrics(box) {
     const {metric, season, phase, first, last} = Object.fromEntries(new FormData(form));
     const m = choices.get(metric.trim().toLowerCase());
     if (!m) { info.textContent = "Select a metric from the dictionary."; return; }
-    const aggregation = ["ppg", "mpg"].includes(metric.trim().toLowerCase()) ? "average" : m.aggregations[0];
+    const aggregation = m.aggregations.length === 1 ? m.aggregations[0] : operation.value;
+    if (!m.aggregations.includes(aggregation)) {
+      info.textContent = "Choose a supported aggregation.";
+      return;
+    }
     const scope = {player_id: Number(box.dataset.player), season, phase};
     if (first || last) Object.assign(scope, {first, last});
     info.textContent = "Checking coverage…";

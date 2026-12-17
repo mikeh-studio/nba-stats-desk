@@ -671,7 +671,12 @@ Use the searchable dictionary at `GET /api/analytics/metrics?q=ast%2Fto`. Listed
 operations describe formula support. A typed POST to `/api/analytics/query`
 checks actual coverage and returns a side per scope. Add an optional baseline
 with the same shape. A partial or absent side suppresses the raw difference.
-Explicit windows require both first and last dates. The active season requires
+Explicit windows require both first and last dates. The archive lower bound is
+the first game in the selected season and phase across all teams. The sealed
+selector must cover that full phase. Before sealing, verify that no earlier
+appearances were dropped. Requests starting earlier are withheld. To select
+all covered games, omit both API dates or pass two SQL NULLs. The player
+explorer offers totals and averages where the definition permits both. The active season requires
 an explicit date window inside a verified player publication and a final authority check. The archive path
 uses the same governed research loader as the app.
 
@@ -703,10 +708,15 @@ The current season is excluded from these views.
 
 ```sql
 select * from nba_analytics.player_metric('ast_to','ratio',201939,'2025-26',
-  'Regular Season',date '2025-10-01',date '2026-04-12')
+  'Regular Season',NULL,NULL)
 ```
 
 ## Opt-in archive shot events
+
+Both readers require the complete set of phase game IDs and dates, with
+exactly one inventory record per game. Missing, duplicate, extra or misdated
+records withhold the release even outside a player's last ten appearances.
+Shot totals and reconciliation checks apply to the games used for the answer.
 
 An operator may pin an independently verified, immutable historical JSON file
 matching `app.agent.shots.Archive` with NBA_SHOT_ARCHIVE_PATH,
