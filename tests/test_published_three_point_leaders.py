@@ -209,3 +209,42 @@ def test_rejects_boolean_in_materialized_three_point_counts():
     models["fct_player_game_stats"][1]["fg3m"] = True
     with pytest.raises(ValueError, match="differ"):
         validate_leader_source(scope, accepted, models)
+
+
+def test_schedule_certificate_binds_exclusions_stints_and_order():
+    from app.serving.publication_contract import digest
+    from app.serving.three_point_leaders import check_ranking, ranking_receipt
+
+    scope = {
+        "season": "2026-27",
+        "phase": "Regular Season",
+        "first": "2026-10-20",
+        "last": "2026-10-26",
+    }
+    rows = []
+    for i in range(7):
+        for team, pid in [("AAA", 1), ("BBB", 2)]:
+            rows.append(
+                dict(
+                    game_id=str(i),
+                    game_date=f"2026-10-{20 + i}",
+                    season=scope["season"],
+                    team_abbr=team,
+                    player_id=pid,
+                    fg3m=1,
+                )
+            )
+        if i < 5:
+            rows.append(
+                dict(rows[-1], player_id=3, team_abbr="AAA" if i < 2 else "BBB", fg3m=2)
+            )
+        if i < 4:
+            rows.append(dict(rows[-1], player_id=4, fg3m=9))
+    receipt = ranking_receipt(scope, rows)
+    assert receipt["ranks"] == [[3, 1], [1, 2], [2, 2]]
+    assert receipt["players"][-1] == [4, 4, 36, 5]
+    manifest = dict(scope=scope, three_point_ranking_sha256=digest(receipt))
+    assert check_ranking(manifest, rows[::-1]) == receipt
+    rows[-1]["fg3m"] += 1
+    with pytest.raises(ValueError, match="ranking differs"):
+        check_ranking(manifest, rows)

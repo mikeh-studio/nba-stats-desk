@@ -56,8 +56,21 @@ covers the season-to-date regular-season ranking by made threes per game.
 The manifest and binding retain the capability set and profile-specific digest.
 Earlier weekly profiles retain their original capabilities and fingerprints.
 
-New three-point proposals use `core_stats_weekly_3pm_v2`. Its manifest binds the
+Earlier three-point proposals used `core_stats_weekly_3pm_v2`. Its manifest binds the
 canonical SHA-256 of the release's coverage certificate into the allocation key,
 publication ID and binding. The reader accepts existing v1 releases with their
 original fingerprints. Deploy the compatible reader before promoting a v2
 release. For rollback, restore a compatible data release before the old reader.
+
+### Displayed qualification
+
+New ranked proposals require `core_stats_weekly_3pm_v3`. The manifest binds
+both the coverage certificate and the SHA-256 of a canonical ranking receipt.
+The receipt includes scope, sorted game/date/team membership digest, and
+player ID, appearance count, makes and required appearances in ID order.
+Ranks use exact makes per appearance, competition ties and player ID order.
+Team changes begin at the first new-team appearance. Sum opportunities across
+stints and round 65% up once. No hard-coded season-wide minimum applies.
+Older releases retain their original identities and individual summaries.
+Their former certificates cannot authorize new cohort or leaderboard reads.
+Deploy the reader before the writer. Re-certify before enabling rankings.

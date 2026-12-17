@@ -849,3 +849,14 @@ PDFs, so it is not the preferred rollover archive. The completed-season repair
 scripts (`refresh_player_comparisons.py`, `repair_context_snapshot.py`,
 `stage_game_log_repair.py`, and the frozen availability evaluator) intentionally
 retain explicit 2025-26 scope; inspect their dataset targets before any future use.
+
+### Local release probe
+
+Optionally place a server-generated `release-health.json` in the Jobs state
+directory using atomic replacement. Supply status, checked_at, expires_at
+(the earliest authority or asset deadline, both timestamps timezone aware)
+and data_through (ISO game date). The Jobs page shows a redacted snapshot.
+Recheck after 30 minutes, review warnings within 48 hours, and escalate
+within 12 hours. This display grants no authority. For expiry or a failed
+check, withhold current results, inspect the candidate and recheck the
+selected generation before any authorized promotion. Never extend deadlines.

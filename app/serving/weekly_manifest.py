@@ -14,7 +14,7 @@ from app.serving.publication_contract import (
     fingerprint,
     validate_binding,
 )
-from app.serving.weekly_profile import BOUND_THREES_PROFILE, profile_for, weekly_scope
+from app.serving.weekly_profile import RANKED_THREES_PROFILE, profile_for, weekly_scope
 
 
 def proposal(
@@ -27,6 +27,7 @@ def proposal(
     materialized_at,
     generation,
     three_point_certificate_sha256=None,
+    three_point_ranking_sha256=None,
 ):
     scope = weekly_scope(accepted["scope"])
     if accepted["status"] != "accepted" or accepted["runtime_eligible"] is not False:
@@ -65,11 +66,17 @@ def proposal(
         data_through=scope["last"],
         capabilities=list(PROFILE["capabilities"]),
     )
+    if (three_point_certificate_sha256 is None) != (three_point_ranking_sha256 is None):
+        raise ValueError("Both ranking and coverage certificates required")
     if three_point_certificate_sha256 is not None:
         from app.serving.three_point_leaders import validate_leader_source
 
         validate_leader_source(scope, accepted, models)
-        manifest["profile"] = BOUND_THREES_PROFILE
+        from app.serving.three_point_leaders import check_ranking
+
+        manifest["profile"] = RANKED_THREES_PROFILE
+        manifest["three_point_ranking_sha256"] = three_point_ranking_sha256
+        check_ranking(manifest, models["fct_player_game_stats"])
         manifest["three_point_certificate_sha256"] = three_point_certificate_sha256
         manifest["capabilities"] = list(profile_for(manifest)["capabilities"])
     manifest["allocation_key"] = allocation_key(manifest)

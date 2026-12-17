@@ -75,6 +75,49 @@ def validate_leader_source(scope, accepted, models):
         )
 
 
+def ranking_receipt(scope, rows):
+    """Versioned proof of every denominator, exclusion, unrounded rate and tie."""
+    from collections import Counter
+    from fractions import Fraction
+
+    from app.agent.semantics import range_minimums
+    from app.serving.publication_contract import digest
+
+    query = Query(
+        "fg3m", scope["season"], "average", operation="rank", as_of=scope["last"]
+    )
+    floors = range_minimums(rows, query)
+    schedule = set()
+    counts = Counter()
+    makes = Counter()
+    for row in rows:
+        schedule.add((row["game_id"], str(row["game_date"]), row["team_abbr"]))
+        pid = row["player_id"]
+        counts[pid] += 1
+        makes[pid] += row["fg3m"]
+    eligible = [p for p in counts if counts[p] >= floors[p]]
+    rates = {p: Fraction(makes[p], counts[p]) for p in eligible}
+    ordered = sorted(eligible, key=lambda p: (-rates[p], p))
+    return dict(
+        policy="fg3m/team-stints-65/v1",
+        scope=scope,
+        schedule=digest(sorted(schedule)),
+        players=[[p, counts[p], makes[p], floors[p]] for p in sorted(counts)],
+        ranks=[
+            [p, 1 + sum(other > rates[p] for other in rates.values())] for p in ordered
+        ],
+    )
+
+
+def check_ranking(manifest, rows):
+    from app.serving.publication_contract import digest
+
+    receipt = ranking_receipt(manifest["scope"], rows)
+    if digest(receipt) != manifest.get("three_point_ranking_sha256"):
+        raise ValueError("Three-point ranking differs from certified policy")
+    return receipt
+
+
 def leader_answer(evidence, manifest):
     scope = manifest["scope"]
     query = Query(
@@ -87,6 +130,14 @@ def leader_answer(evidence, manifest):
     )
     section = run_query(replace(evidence, cohort_complete=True), query)
     rows = section["rows"]
+    if "profile" in manifest:
+        receipt = check_ranking(manifest, evidence.rows)
+        expected = receipt["ranks"]
+        if (
+            section["cohort"]["size"] != len(expected)
+            or [[r["player_id"], r["rank"]] for r in rows] != expected[: query.limit]
+        ):
+            raise ValueError("Displayed leaderboard differs from certificate")
     if not rows:
         return answer_payload(
             "No players met the minimum games requirement.",

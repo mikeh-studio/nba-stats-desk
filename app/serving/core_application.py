@@ -142,12 +142,16 @@ def create_core_application(
         )
     ):
         raise ValueError("core model arithmetic differs")
-    from app.serving.weekly_profile import THREES_CAPABILITY
+    from app.serving.weekly_profile import RANKED_THREES_PROFILE, THREES_CAPABILITY
 
     if THREES_CAPABILITY in manifest["capabilities"]:
         from app.serving.three_point_leaders import validate_leader_source
 
         validate_leader_source(scope, bundle["accepted"], models)
+        if manifest["profile"] == RANKED_THREES_PROFILE:
+            from app.serving.three_point_leaders import check_ranking
+
+            check_ranking(manifest, models["fct_player_game_stats"])
     if warehouse_receipt is None:
         selected = {g["game_id"]: g for g in manifest["selected_games"]}
         games = {g["game_id"]: g for g in models["accepted_game_results"]}
@@ -226,6 +230,7 @@ def create_core_application(
 
         if (
             production_authority is None
+            or manifest["profile"] != RANKED_THREES_PROFILE
             or THREES_CAPABILITY not in manifest["capabilities"]
         ):
             raise ValueError("This publication has no verified three-point leaderboard")
@@ -252,14 +257,13 @@ def create_core_application(
         from dataclasses import replace
 
         from app.agent.publication_ask_source import PublicationAskSource
-        from app.serving.weekly_profile import BOUND_THREES_PROFILE
 
         current, policy, registry = require_production_authority()
         if "ask_player_stats" not in current["capabilities"]:
             raise ValueError("Publication does not authorize player statistics for Ask")
         cohort_proof = (
             "publication_manifest"
-            if current["profile"] == BOUND_THREES_PROFILE
+            if current["profile"] == RANKED_THREES_PROFILE
             else None
         )
         if cohort_proof:
