@@ -65,3 +65,36 @@ test("a list outage does not hide a committed run", async ({page}) => {
   await expect(panel.locator("[data-report]")).toContainText("My report");
   await expect(panel.getByRole("status")).toContainText("Report ready");
 });
+
+test("a terminal 503 requires fresh approval and a new task key", async ({page}) => {
+  await page.goto("/ask");
+  await page.evaluate(async markup => {
+    const {privateSpaces} = await import("/static/workspaces.js");
+    const host = document.createElement("section");
+    host.id = "retry";
+    host.innerHTML = markup;
+    document.body.prepend(host);
+    window.taskKeys = [];
+    privateSpaces(host.querySelector("details"), async (url, options) => {
+      if (url.endsWith("/grants")) {
+        window.taskKeys.push(options.body.key);
+        return {grant: options.body.key};
+      }
+      if (url.endsWith("/agent")) {
+        if (window.taskKeys.length === 1) {
+          throw Object.assign(new Error(), {status: 503, taskFailed: true, detail: "Temporary outage"});
+        }
+        return {status: "completed"};
+      }
+      return {workspaces: [{id: "1", title: "Report", versions: 1, plan: {}}]};
+    });
+  }, readFileSync("app/templates/workspace.html", "utf8"));
+  const panel = page.locator("#retry");
+  await panel.locator("summary").click();
+  await panel.getByText("Refresh").click();
+  await expect(panel.getByRole("status")).toContainText("Temporary outage");
+  expect(await page.evaluate(() => window.taskKeys.length)).toBe(1);
+  await panel.getByText("Refresh").click();
+  await expect(panel.getByRole("status")).toContainText("completed");
+  expect(await page.evaluate(() => new Set(window.taskKeys).size)).toBe(2);
+});
