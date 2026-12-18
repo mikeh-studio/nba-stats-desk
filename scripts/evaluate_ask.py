@@ -36,6 +36,65 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def application_hash(root):
+    return hashlib.sha256(
+        b"".join(
+            str(f.relative_to(root)).encode() + f.read_bytes()
+            for f in sorted((root / "app").rglob("*"))
+            if f.is_file() and f.suffix in {".py", ".js", ".html", ".yml", ".json"}
+        )
+    ).hexdigest()
+
+
+def evaluator_hash():
+    paths = [
+        Path(__file__).resolve(),
+        *sorted((ROOT / "scripts/ask_eval").glob("*.py")),
+    ]
+    return hashlib.sha256(
+        b"".join(p.name.encode() + p.read_bytes() for p in paths)
+    ).hexdigest()
+
+
+def pilot_preflight(args, input_dir, document):
+    from scripts.pilot_evidence import Freeze, checked, parse, require, validate_freeze
+
+    folder = args.pilot_directory
+
+    def read(pin):
+        return checked((folder / pin).read_bytes(), pin)
+
+    require(
+        folder
+        and args.pilot_freeze
+        and len(args.pilot_freeze) == 64
+        and all(c in "0123456789abcdef" for c in args.pilot_freeze),
+        "Missing freeze",
+    )
+    freeze = parse(read(args.pilot_freeze).decode(), Freeze)
+    require(
+        args.input_dir
+        and not (args.case or args.replay_cassettes or args.record_cassettes)
+        and freeze.matrix == digest(input_dir / "cases.json")
+        and freeze.source == digest(input_dir / "source.json")
+        and freeze.code == application_hash(args.code_root)
+        and freeze.grader == digest(ROOT / "scripts/ask_eval/grading.py")
+        and freeze.evaluator == evaluator_hash(),
+        "Candidate differs from freeze",
+    )
+    validate_freeze(freeze, document, read)
+    require(
+        args.reference
+        or (
+            args.live
+            and args.model in freeze.call_caps
+            and args.provider == freeze.providers[args.model]
+            and 0 < args.max_model_calls <= freeze.call_caps[args.model]
+        ),
+        "Unapproved planner or call budget",
+    )
+
+
 def harness_passed(runtime, cassette_status):
     return not any(
         (
@@ -199,6 +258,8 @@ def main():
         help="Private directory containing source.json, cases.json, and optional schema.json",
     )
     p.add_argument("--code-root", type=Path, default=ROOT)
+    p.add_argument("--pilot-directory", type=Path)
+    p.add_argument("--pilot-freeze")
     p.add_argument("--label", default="candidate")
     p.add_argument(
         "--live",
@@ -350,6 +411,11 @@ def main():
         p.error(
             "invalid_plan tests a controlled malicious planner response, not a real model"
         )
+    if args.pilot_directory is not None or args.pilot_freeze is not None:
+        try:
+            pilot_preflight(args, input_dir, document)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            p.error("Pilot freeze validation failed. No planner started.")
     from scripts.ask_eval.cassettes import sha
 
     revision = subprocess.run(
@@ -527,19 +593,15 @@ def main():
         report = {
             "schema_version": 1,
             "label": args.label,
+            "execution_id": uuid.uuid4().hex,
+            "pilot_freeze": args.pilot_freeze,
+            "evaluator_sha256": evaluator_hash(),
             "formula_cache": args.formula_cache,
             "cohort_cache": args.cohort_cache,
             "serving_fixture": args.serving_fixture,
             "deterministic_common": args.deterministic_common,
             "revision": revision,
-            "code_sha256": hashlib.sha256(
-                b"".join(
-                    str(f.relative_to(args.code_root)).encode() + f.read_bytes()
-                    for f in sorted((args.code_root / "app").rglob("*"))
-                    if f.is_file()
-                    and f.suffix in {".py", ".js", ".html", ".yml", ".json"}
-                )
-            ).hexdigest(),
+            "code_sha256": application_hash(args.code_root),
             "case_sha256": digest(input_dir / "cases.json"),
             "source_sha256": digest(input_dir / "source.json"),
             "grader_sha256": digest(ROOT / "scripts/ask_eval/grading.py"),

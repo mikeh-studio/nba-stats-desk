@@ -29,17 +29,19 @@ entry in `trial.yml` using the separately reviewed specification. Retain the
 original catalog ordering. Only that file in the trial directory is editable.
 
 ```sh
-python -m scripts.metric_trial /private/trial-a --start ast_to
+python -m scripts.metric_trial /private/trial-a --start ast_to --author "$AUTHOR_A"
 # Author the definition in /private/trial-a/trial.yml.
-python -m scripts.metric_trial /private/trial-a
-python -m scripts.metric_trial /private/trial-b --start three_point_attempt_rate
+python -m scripts.metric_trial /private/trial-a --start-sha256 "$PIN_A"
+python -m scripts.metric_trial /private/trial-b --start three_point_attempt_rate --author "$AUTHOR_B"
 # Author the definition in /private/trial-b/trial.yml.
-python -m scripts.metric_trial /private/trial-b
+python -m scripts.metric_trial /private/trial-b --start-sha256 "$PIN_B"
 ```
 
+Have the reviewer save each printed start digest independently before editing.
+Default authorship is `rehearsal` and is ineligible for acceptance.
 The timer includes failed attempts and stops at the successful consumer
 test. Keep `start.json`, `base.yml`, `trial.yml`, `trial.diff` and
-`attempts.jsonl`. Confirm the final patch and elapsed time independently.
+`attempts.jsonl`, the frozen catalog and the final `receipt.json`. Confirm the final patch and elapsed time independently.
 Automated reinsertion of the original definition checks reproducibility
 only. A scored trial needs a separate engineer and an independently
 verified time of at most 240 minutes each. Run the broader suites with
@@ -71,7 +73,7 @@ answers and all review material in private storage outside the checkout.
    `reviewer` and the complete `policy` used by `warehouse_readiness`.
    Use each model ID as its planner key. Independently provision the
    SHA-256 of this freeze before running any cases.
-3. Use `python scripts/evaluate_ask.py --reference --input-dir /private/matrix --label reference-1 --output /private/reference-1`
+3. Use `python scripts/evaluate_ask.py --reference --pilot-directory /private/review --pilot-freeze "$FREEZE_SHA" --input-dir /private/matrix --label reference-1 --output /private/reference-1`
    for the standalone reference. This explicitly disables model selection
    and verifies zero model calls. Scripted plans and cassettes cannot
    substitute for the reference or live planners. Independently approve
@@ -106,3 +108,51 @@ The command recomputes case grades and supported dates before the warehouse
 score. It does not trust the summary counts in the packet. Missing or
 conflicting evidence fails closed. A successful result means ready for an
 independent release decision. No command here grants access or publishes data.
+
+## Building the restricted review directory
+
+Store exact bytes under their SHA-256 names. Supply the digest of the
+freeze independently. The reviewer checks identity, rights and signatures
+outside these scripts. All clocks use UTC offsets. Keep raw identities,
+questions, source bytes, consent and spending records out of Git.
+
+* In `Freeze.starts` record both pinned starts, the second mapping start
+  (`MappingStart`), the canonical box ledger digest and the ordered manifest
+  digests. The mapping start binds the second manifest. Preserve the start
+  seals from before each exercise when assembling the later freeze.
+* Use `application_hash(Path.cwd())`, `evaluator_hash()` and
+  `digest(Path("scripts/ask_eval/grading.py"))` from `scripts.evaluate_ask`
+  for `code`, `evaluator` and `grader`. Retain the source and matrix. Supply
+  `development` as the digest of a document with a `cases` list containing
+  previously exposed sequences. The checked-in fixture is also excluded.
+  Review paraphrases manually.
+* Set exactly one reference planner. Use model IDs as keys of both
+  `providers` and `call_caps`. A cap covers one entire run, including
+  follow-ups, retries and both transports. Budget for three runs per model.
+  Pin the approved cost record under `budget` and `proofs.budget_review`.
+  Pass both pilot flags on every invocation. For approved model runs set
+  the HTTP request limit high enough for both transports and every turn.
+  A preflight failure prevents execution. Dollar limits and authority to
+  call providers remain separate operator controls.
+* Store a digest for every `Evidence.proofs` value. For
+  `supported_metric_parity` use a JSON object mapping the two metric keys
+  to receipt digests. Include each receipt's referenced files. For
+  `authorized_event_season` retain the inactive paired season receipt
+  and both replay receipts. For `adapter_replay` use `Adapter` with the
+  same pair digest, successful test trace, patch and ordered external wait
+  evidence. Keep failed attempts on the original clock. Only independently
+  documented non-overlapping waits are excluded. Check current approval
+  separately before reusing any event artifact.
+* Supply `Packet.operations` as the digest of the reviewed 30-day window.
+  Include every on-time day’s consumer review bytes. The evaluation release
+  stays fixed. The operator and opt-in `Activity` records bind the freeze
+  and name the actual publication for that day. Use one-way pseudonymous
+  IDs for consenting participants and unique task IDs for approvals and
+  completions. The `workspace_isolation` proof uses `Isolation` with the
+  exact checklist in `scripts.pilot_evidence.ISOLATION` and trace digests.
+* Generate schemas via `model_json_schema()` on `Freeze`, `Packet`,
+  `Activity` and `Isolation` in `scripts.pilot_evidence` and `MappingStart`,
+  `Trial` and `Adapter` in `scripts.onboarding_review`. Keep all evidence
+  in restricted storage for its approved lifetime. Run the warehouse check
+  with the frozen policy and use the pilot check for the final decision.
+  Older packets missing these fields require fresh evidence.

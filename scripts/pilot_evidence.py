@@ -5,12 +5,13 @@ import hashlib
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, StringConstraints
+from pydantic import Field
 from scripts.ask_eval.fixtures import approval_issue
 from scripts.ask_eval.grading import canonical, grade
+from scripts.onboarding_review import Digest, Starts, require, work_minutes
 from scripts.warehouse_readiness import (
     ASK,
     STOPS,
@@ -25,14 +26,19 @@ from scripts.warehouse_readiness import (
     parse,
 )
 
-Digest = Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
-
 
 class Freeze(Model):
     policy: ReviewPolicy
     matrix: Digest
     source: Digest
     code: Digest
+    grader: Digest
+    evaluator: Digest
+    development: Digest
+    starts: Starts
+    providers: dict[Name, Literal["openai", "claude", "openrouter"]]
+    call_caps: dict[Name, int]
+    budget: Digest
     author: Name
     reviewer: Name
 
@@ -59,19 +65,70 @@ class Day(Model):
 class Packet(Model):
     freeze: Digest
     evidence: Digest
+    operations: Digest
     reviewer: Name
     runs: list[Verdict]
     days: list[Day]
 
 
-def require(ok, reason):
-    if not ok:
-        raise ValueError(reason)
+class Activity(Model):
+    freeze: Digest
+    day: date
+    stage: Literal["operator", "opt_in"]
+    publication_id: Name
+    participants: dict[Digest, bool]
+    approvals: dict[Digest, Digest]
+    completed: list[Digest]
+    incidents: dict[Name, int]
+    cleanup_verified: bool
+    ask_verified: bool
+
+
+class Isolation(Model):
+    freeze: Digest
+    owners: list[Digest]
+    workers: list[Digest]
+    checks: dict[Name, Digest]
+
+
+ISOLATION = set(
+    "identity encrypted_host tenant_switch session_rotation concurrent_reuse quota_rollover cancellation source_withdrawal cache_invalidation worker_restart backup_deletion crash_reserved crash_artifact reproduction refresh fork revocation expiry readonly quarantine rollback".split()
+)
 
 
 def checked(raw, pin):
     require(hashlib.sha256(raw).hexdigest() == pin, "Evidence digest mismatch")
     return raw
+
+
+def sequence_of(turns):
+    return tuple(" ".join(t["question"].casefold().split()) for t in turns)
+
+
+def validate_freeze(freeze, document, read):
+    roster = freeze.policy.enabled_planners
+    models = {k for k, v in roster.items() if v == "model"}
+    require(
+        freeze.author.casefold() != freeze.reviewer.casefold()
+        and list(roster.values()).count("reference") == 1
+        and set(freeze.providers) == set(freeze.call_caps) == models
+        and all(0 < n <= 500 for n in freeze.call_caps.values()),
+        "Invalid planner freeze",
+    )
+    require(read(freeze.budget).strip(), "Missing approved budget")
+    cases = matrix_cases(document, freeze.reviewer)
+    corpus = json.loads(read(freeze.development))["cases"]
+    baseline = json.loads(
+        (
+            Path(__file__).resolve().parents[1] / "tests/fixtures/ask/cases.json"
+        ).read_bytes()
+    )["cases"]
+    known = {sequence_of(c["turns"]) for c in corpus + baseline}
+    require(
+        all(sequence_of(c["turns"]) not in known for c in cases.values()),
+        "Development case reused",
+    )
+    return cases
 
 
 def matrix_cases(document, reviewer):
@@ -100,7 +157,7 @@ def matrix_cases(document, reviewer):
         require(
             len(turns) >= (2 if bucket == "follow_up" else 1), "Missing conversation"
         )
-        sequence = tuple(" ".join(t["question"].casefold().split()) for t in turns)
+        sequence = sequence_of(turns)
         require(
             all(sequence) and sequence not in questions, "Duplicate question sequence"
         )
@@ -146,6 +203,16 @@ def matrix_cases(document, reviewer):
 
 def adjudicate(freeze, cases, report, verdict):
     kind = freeze.policy.enabled_planners[verdict.planner]
+    calls = report["runtime"]["model_calls"]
+    require(
+        type(calls) is int
+        and 0 <= calls <= freeze.call_caps.get(verdict.planner, 0)
+        and report["provider"] == freeze.providers.get(verdict.planner, "reference")
+        and report["request_count"] == 2 * sum(len(c["turns"]) for c in cases.values())
+        and report["grader_sha256"] == freeze.grader
+        and report["evaluator_sha256"] == freeze.evaluator,
+        "Evaluator or budget mismatch",
+    )
     require(
         report["code_sha256"] == freeze.code
         and report["case_sha256"] == freeze.matrix
@@ -157,6 +224,8 @@ def adjudicate(freeze, cases, report, verdict):
     if kind == "reference":
         require(
             report["execution_mode"] == "reference_frozen_source_http"
+            and report["runtime"]["live"] is False
+            and report["model"] == "reference"
             and report["runtime"]["planner"] == "reference"
             and report["runtime"]["model_calls"] == 0,
             "Reference run required",
@@ -202,8 +271,9 @@ def adjudicate(freeze, cases, report, verdict):
                     "Wrong request or failed endpoint",
                 )
                 require(
-                    turn["payload"].get("claim_validation", {}).get("error_count", 0)
-                    == 0,
+                    type(turn["payload"].get("claim_validation", {}).get("error_count"))
+                    is int
+                    and turn["payload"]["claim_validation"]["error_count"] == 0,
                     "Unsupported claim",
                 )
                 checks = grade(turn["payload"], expected["checks"])
@@ -216,7 +286,32 @@ def adjudicate(freeze, cases, report, verdict):
     return Run(run_id=verdict.run_id, cases=outcomes)
 
 
-def check_pilot(days, today, read):
+def operations(packet, evidence, read):
+    window = json.loads(read(packet.operations))
+    due = {day.isoformat(): met for day, met in evidence.deadlines.items()}
+    daily = window["receipts"]
+    require(
+        window["status"] == "ready_for_review"
+        and window["holds"] == []
+        and window["missing_watch"] == []
+        and window["deadlines"] == due
+        and set(daily) == {d for d, met in due.items() if met}
+        and window["detection_minutes"] == evidence.detection_minutes
+        and window["recovery_minutes"] == evidence.recovery_minutes,
+        "Operational window mismatch",
+    )
+    for receipt in daily.values():
+        require(
+            receipt["publication_id"]
+            and receipt["generation"]
+            and read(receipt["sha256"]).strip(),
+            "Missing daily proof",
+        )
+    return daily
+
+
+def check_pilot(packet, today, read, daily):
+    days = packet.days
     expected = [today - timedelta(days=n) for n in range(7, 0, -1)]
     require(
         len(days) == 8
@@ -227,6 +322,7 @@ def check_pilot(days, today, read):
         "Pilot dates or sequence invalid",
     )
     require(len({d.receipt for d in days}) == len(days), "Repeated pilot receipt")
+    used = set()
     for d in days:
         require(
             set(d.incidents) == STOPS
@@ -234,11 +330,31 @@ def check_pilot(days, today, read):
             and d.completed == d.approved,
             "Incomplete pilot or safety incident",
         )
-        require(bool(read(d.receipt).strip()), "Missing pilot receipt")
+        activity = parse(read(d.receipt).decode(), Activity)
+        require(
+            activity.freeze == packet.freeze
+            and (activity.day, activity.stage) == (d.day, d.stage)
+            and activity.publication_id
+            == daily.get(d.day.isoformat(), {}).get("publication_id")
+            and activity.incidents == d.incidents
+            and activity.ask_verified
+            and activity.cleanup_verified
+            and len(activity.participants) == d.participants
+            and all(activity.participants.values())
+            and set(activity.approvals.values()) == set(activity.participants)
+            and len(activity.approvals) == d.approved == len(activity.completed)
+            and set(activity.completed) == set(activity.approvals)
+            and used.isdisjoint(activity.completed),
+            "Unmatched pilot activity",
+        )
+        used.update(activity.completed)
     return expected
 
 
-def review(freeze, packet, read, today):
+def review(freeze, packet, read, today, now=None):
+    now = now or datetime.combine(
+        today, datetime.min.time(), tzinfo=ZoneInfo("America/New_York")
+    )
     require(
         freeze.author.casefold() != freeze.reviewer.casefold()
         and packet.reviewer == freeze.reviewer,
@@ -246,7 +362,42 @@ def review(freeze, packet, read, today):
     )
     evidence = parse(read(packet.evidence).decode(), Evidence)
     require(evidence.reviewer == freeze.reviewer, "Reviewer mismatch")
-    cases = matrix_cases(json.loads(read(freeze.matrix)), freeze.reviewer)
+    require(parse(read(packet.freeze).decode(), Freeze) == freeze, "Freeze mismatch")
+    require(read(freeze.source).strip(), "Missing evaluation source")
+    require(
+        freeze.grader
+        == hashlib.sha256(
+            (Path(__file__).parent / "ask_eval/grading.py").read_bytes()
+        ).hexdigest(),
+        "Grade with the frozen evaluator",
+    )
+    cases = validate_freeze(freeze, json.loads(read(freeze.matrix)), read)
+    for pin in evidence.proofs.values():
+        require(read(pin).strip(), "Empty proof")
+    require(evidence.proofs["budget_review"] == freeze.budget, "Cost policy mismatch")
+    isolation = parse(read(evidence.proofs["workspace_isolation"]).decode(), Isolation)
+    require(
+        isolation.freeze == packet.freeze
+        and len(set(isolation.owners)) >= 2
+        and len(set(isolation.workers)) >= 2
+        and set(isolation.checks) == ISOLATION
+        and all(read(pin).strip() for pin in isolation.checks.values()),
+        "Missing workspace isolation evidence",
+    )
+    require(
+        work_minutes(
+            freeze.starts,
+            evidence.proofs,
+            read,
+            freeze.reviewer,
+            freeze.policy.release,
+            now,
+        )
+        == evidence.work_minutes,
+        "Extension times mismatch",
+    )
+    daily = operations(packet, evidence, read)
+    executions = set()
     planners = {
         k: Planner(kind=v, runs=[]) for k, v in freeze.policy.enabled_planners.items()
     }
@@ -254,11 +405,19 @@ def review(freeze, packet, read, today):
         len({r.report for r in packet.runs}) == len(packet.runs), "Duplicate report"
     )
     for v in packet.runs:
-        planners[v.planner].runs.append(
-            adjudicate(freeze, cases, json.loads(read(v.report)), v)
+        report = json.loads(read(v.report))
+        execution = report["execution_id"]
+        require(
+            report["pilot_freeze"] == packet.freeze
+            and isinstance(execution, str)
+            and execution.strip()
+            and execution not in executions,
+            "Repeated or unbound execution",
         )
+        executions.add(execution)
+        planners[v.planner].runs.append(adjudicate(freeze, cases, report, v))
     evidence.planners = planners
-    evidence.supported_days = check_pilot(packet.days, today, read)
+    evidence.supported_days = check_pilot(packet, today, read, daily)
     return evaluate(evidence, today, freeze.policy)
 
 
@@ -280,9 +439,8 @@ def main():
         packet = parse(read(args.packet).decode(), Packet)
         require(packet.freeze == args.freeze, "Unrecognized freeze")
         freeze = parse(read(args.freeze).decode(), Freeze)
-        result = review(
-            freeze, packet, read, datetime.now(ZoneInfo("America/New_York")).date()
-        )
+        now = datetime.now(ZoneInfo("America/New_York"))
+        result = review(freeze, packet, read, now.date(), now)
     except (KeyError, ValueError, TypeError, AttributeError, OSError, IndexError):
         p.error("Incomplete or invalid release evidence. Hold rollout.")
     print(json.dumps(result, indent=2, allow_nan=False))

@@ -1,5 +1,6 @@
 """Optional single-host workspace storage. No network, SQL input or shared filesystem."""
 
+import hashlib
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict
 
 from app import workspaces as ws
 
@@ -34,6 +36,11 @@ CREATE TABLE IF NOT EXISTS charges(
 CREATE INDEX IF NOT EXISTS budgets ON charges(owner,day);
 CREATE TABLE IF NOT EXISTS audit(wid TEXT NOT NULL, action TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS events ON audit(wid);
+CREATE TABLE IF NOT EXISTS stops(
+ epoch INTEGER PRIMARY KEY, mode TEXT NOT NULL, at REAL NOT NULL, operator TEXT NOT NULL,
+ receipt TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS quarantined(
+ wid TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE);
 """
 
 
@@ -150,20 +157,87 @@ def transaction(user=None, write=False):
             )
             if user:
                 control(user, write)
+                enforce_mode(db, write)
             purge(db)
             db.commit()
             db.execute("BEGIN IMMEDIATE")
             if user:
                 control(user, write)
+                enforce_mode(db, write)
             yield db
             db.commit()
     except (sqlite3.Error, OSError) as exc:
         raise HTTPException(503, "Workspace storage unavailable") from exc
 
 
+def pilot_state(db):
+    row = db.execute("SELECT * FROM stops ORDER BY epoch DESC LIMIT 1").fetchone()
+    return dict(row) if row else dict(epoch=0, mode="open")
+
+
+def enforce_mode(db, write):
+    mode = pilot_state(db)["mode"]
+    ws.check(
+        mode == "open" or (not write and mode == "readonly"),
+        403,
+        "Workspace pilot paused",
+    )
+
+
+class Clearance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    project: str
+    epoch: int
+    incident: str
+    reviewer: str
+    resume: bool
+
+
+def transition(mode, epoch, operator, receipt, clearance=None):
+    """Local operator only. The pinned clearance comes from an independent reviewer."""
+    ws.check(mode in ("readonly", "quarantine", "open") and operator.strip(), 400)
+    ws.check(len(receipt) == 64 and all(c in "0123456789abcdef" for c in receipt), 400)
+    with transaction() as db:
+        state = pilot_state(db)
+        ws.check(
+            epoch == state["epoch"] and mode != state["mode"], 409, "Stale transition"
+        )
+        if mode == "open":
+            ws.check(
+                clearance is not None
+                and hashlib.sha256(clearance).hexdigest() == receipt,
+                403,
+            )
+            decision = Clearance.model_validate_json(clearance)
+            reviewer = decision.reviewer.strip().casefold()
+            ws.check(
+                decision.project == os.environ["NBA_FIREBASE_PROJECT_ID"]
+                and decision.epoch == epoch
+                and decision.incident == state["receipt"]
+                and decision.resume is True
+                and reviewer
+                and reviewer
+                not in {
+                    operator.strip().casefold(),
+                    state["operator"].strip().casefold(),
+                },
+                403,
+            )
+        else:
+            ws.check(state["mode"] != "quarantine", 409)
+            db.execute("UPDATE tasks SET task=NULL,state='cancelled'")
+            if mode == "quarantine":
+                db.execute("INSERT OR IGNORE INTO quarantined SELECT id FROM spaces")
+        db.execute(
+            "INSERT INTO stops VALUES(?,?,?,?,?)",
+            (epoch + 1, mode, time.time(), operator.strip(), receipt),
+        )
+        return pilot_state(db)
+
+
 def space(db, user, wid):
     row = db.execute(
-        "SELECT * FROM spaces WHERE id=? AND owner=? AND expires>?",
+        "SELECT * FROM spaces WHERE id=? AND owner=? AND expires>? AND id NOT IN (SELECT wid FROM quarantined)",
         (wid, user.owner, time.time()),
     ).fetchone()
     ws.check(row)
@@ -470,11 +544,19 @@ def listing(user):
             """SELECT s.id,s.title,s.expires,v.metadata,
             (SELECT count(*) FROM versions WHERE wid=s.id) AS versions
             FROM spaces s JOIN versions v ON v.seq=(SELECT max(seq) FROM versions WHERE wid=s.id)
-            WHERE s.owner=? ORDER BY v.seq DESC""",
+            WHERE s.owner=? AND v.artifact IS NOT NULL AND s.id NOT IN (SELECT wid FROM quarantined) ORDER BY v.seq DESC""",
             (user.owner,),
         ):
             item = dict(row)
-            item["plan"] = json.loads(item.pop("metadata"))["plan"]
+            metadata = json.loads(item.pop("metadata"))
+            try:
+                ws.approval(metadata["source"])
+                control(user, source=metadata["source"])
+            except HTTPException as error:
+                if error.status_code == 409:
+                    continue
+                raise
+            item["plan"] = metadata["plan"]
             items.append(item)
     return {"workspaces": items}
 
