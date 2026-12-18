@@ -120,7 +120,7 @@ def recovery(config, record, now):
         or record["project"] != config["candidate"]
         or record["releases_sha256"] != config["freeze"]["releases_sha256"]
         or record["reviewer"] != config["freeze"]["reviewer"]
-        or record["source"] == record["copy"]
+        or record["source"].strip() == record["copy"].strip()
         or not record["copy"].strip()
         or not record["source"].strip()
         or not record["cleanup_reference"].strip()

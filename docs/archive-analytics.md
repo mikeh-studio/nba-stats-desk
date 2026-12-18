@@ -82,10 +82,16 @@ before running. The same per-case cap applies independently to both lanes.
     python -m scripts.archive_benchmark policy.json config.json > preview.json
     python -m scripts.archive_benchmark policy.json config.json --run "$WORKLOAD_SHA" --access access.json --log fresh.jsonl > results.json
 
-The second invocation can bill up to twice the sum of the policy byte caps.
+Before accessing archive data the second invocation runs a separate
+`SELECT SESSION_USER()` identity check. It requires the frozen analyst
+identity and zero billed bytes. The measured queries can bill up to twice
+the sum of the policy byte caps.
 It runs 30 alternating pairs for each of 20 workloads. It stops on failed
 queries, unexpected results, missing billing data, cache hits or cap exhaustion.
-Keep the log even for failed runs. A retry needs a fresh budget review.
+The runner verifies the pinned access window before and after each trial.
+The log records analyst, start and end times. The audit requires all trials
+in order under the same valid approval. A job that finishes after expiry
+stops the run and cannot earn credit. Keep the log even for failed runs. A retry needs a fresh budget review.
 Use the analyst and performance fields in the independent readiness bundle
 for the p95 and relative cost checks. Passing a rehearsal never opens access.
 
