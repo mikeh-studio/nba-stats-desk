@@ -92,3 +92,42 @@ Run `python -m pytest tests/test_workspaces.py tests/test_workspace_db.py`,
 then `npx playwright test tests_browser/workspaces.spec.js tests_browser/ask_accounts.spec.js`.
 The worker tests interrupt actual processes. The browser tests use synthetic
 accounts. These checks do not establish production identity or operating costs.
+
+## Emergency stop on the single host
+
+Run the local module as the storage operator with the same environment
+and database as every worker. There is no HTTP control endpoint. Default
+`open` here only removes the emergency block. All deployment, access file,
+identity, quota, approval and write checks still apply.
+
+```sh
+python -m scripts.workspace_control status
+python -m scripts.workspace_control readonly --epoch "$CURRENT" --operator "$OP" --sha256 "$INCIDENT_SHA"
+python -m scripts.workspace_control status
+python -m scripts.workspace_control quarantine --epoch "$CURRENT" --operator "$OP" --sha256 "$ESCALATION_SHA"
+```
+
+Use the epoch shown by the latest status for each change. The two stop
+modes can be entered directly from open. Each transition needs a distinct
+receipt. Read-only cancels outstanding tasks and stops new grants, while
+owner deletion and cleanup remain available. Quarantine also blocks all
+workspace reads and marks every current workspace inaccessible even after
+reopening. It preserves charges and expiration cleanup. Drain outstanding
+responses, verify ordinary Ask, isolate backups and document the incident.
+Do not restore a pre-incident database to bypass the stop.
+
+After investigation, obtain an independent clearance and its SHA-256 via
+a trusted channel. Check the signature and operator identities externally.
+The JSON must contain `project`, the stopped `epoch`, `incident` equal to
+the latest stop receipt digest, an independent `reviewer` and `resume` set
+to true. The command checks bytes and scope. It does not authenticate the
+human reviewer. A stale clearance fails and old grants stay cancelled.
+
+```sh
+python -m scripts.workspace_control open --epoch "$CURRENT" --operator "$OP" --sha256 "$CLEARANCE_SHA" --clearance "$CLEARANCE_FILE"
+```
+
+Test the current session, a different account, expired grants, fresh
+consent and source withdrawal after restart. Stop records contain operator
+labels and receipt digests. Apply the approved incident-retention policy
+to this local log and its backups.

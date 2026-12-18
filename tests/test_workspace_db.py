@@ -99,13 +99,14 @@ def test_owner_scope_rotation_and_refresh(durable, monkeypatch):
     assert call("/agent", body).status_code == 404
     assert call("/" + child).status_code == 200
     mutate(source="f" * 64)
+    assert call().json()["workspaces"] == []
     assert call("/" + child).status_code == 409
     monkeypatch.setenv("K_SERVICE", "scaled")
     assert not ws.enabled()
 
 
 @pytest.mark.parametrize(
-    "interrupt", ["cancel", "withdraw", "delete", "logout", "writes"]
+    "interrupt", ["cancel", "withdraw", "delete", "logout", "writes", "pause_resume"]
 )
 def test_inflight_isolation(durable, monkeypatch, interrupt):
     call = durable
@@ -132,6 +133,9 @@ def test_inflight_isolation(durable, monkeypatch, interrupt):
                 assert call(wid, method="DELETE").status_code == 200
             elif interrupt == "logout":
                 mutate(members=["bob"])
+            elif interrupt == "pause_resume":
+                db.transition("readonly", 0, "operator", "b" * 64)
+                reopen(1, "b" * 64)
             elif interrupt == "writes":
                 mutate(writes=False)
             else:
@@ -215,6 +219,7 @@ def test_quota_expiry_and_purge(durable):
     assert durable("/agent", body).status_code == 404
     assert durable("/grants", task()).status_code == 409
     assert durable(wid).status_code == 410
+    assert durable().json()["workspaces"] == []
     with db.transaction() as conn:
         assert tuple(
             conn.execute("SELECT artifact,proposal FROM versions").fetchone()
@@ -280,3 +285,49 @@ def test_stale_lease_cannot_publish_or_double_charge(durable, monkeypatch):
     with db.transaction() as conn:
         assert conn.execute("SELECT count(*) FROM charges").fetchone()[0] == 1
         assert conn.execute("SELECT count(*) FROM versions").fetchone()[0] == 1
+
+
+def reopen(epoch, incident, reviewer="independent"):
+    import hashlib
+
+    raw = json.dumps(
+        dict(
+            project="fixture",
+            epoch=epoch,
+            incident=incident,
+            reviewer=reviewer,
+            resume=True,
+        )
+    ).encode()
+    return db.transition(
+        "open", epoch, "operator", hashlib.sha256(raw).hexdigest(), raw
+    )
+
+
+def test_durable_stop_quarantine_and_clearance(durable):
+    call = durable
+    approved = ticket(call)
+    wid = "/" + call("/agent", approved).json()["id"]
+    pending = ticket(call, task("pending02"))
+    assert db.transition("readonly", 0, "operator", "a" * 64)["epoch"] == 1
+    assert call(wid).status_code == 200
+    assert call("/grants", task("newgrant1"), uid="bob").status_code == 403
+    with pytest.raises(db.HTTPException):
+        reopen(1, "a" * 64, " OPERATOR ")
+    db.transition("quarantine", 1, "operator", "b" * 64)
+    for uid in ["alice", "bob"]:
+        assert call(uid=uid).status_code == 403
+    assert call(wid).status_code == 403
+    with pytest.raises(db.HTTPException):
+        reopen(1, "a" * 64)
+    with pytest.raises(db.HTTPException):
+        reopen(2, "a" * 64)
+    assert reopen(2, "b" * 64)["epoch"] == 3
+    assert call(wid).status_code == 404
+    assert call().json()["workspaces"] == []
+    for old in (approved, pending):
+        assert call("/agent", old).status_code == 404
+    assert call("/agent", ticket(call, task("freshkey1"))).status_code == 200
+    with db.transaction() as conn:
+        assert conn.execute("SELECT count(*) FROM charges").fetchone()[0] == 2
+        assert conn.execute("SELECT count(*) FROM stops").fetchone()[0] == 3

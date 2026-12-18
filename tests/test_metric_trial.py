@@ -177,3 +177,75 @@ def test_reference_count_grammar(question, key, column):
         row["ast"] for row in rows
     )
     assert service.answer(query[:-1] + " only in fourth quarters?")["status"] != "ok"
+
+
+@pytest.mark.parametrize("key", TRIALS)
+def test_transport(monkeypatch, key):
+    from types import SimpleNamespace
+
+    from app.repository import BigQueryWarehouseRepository
+    from tests.test_reference_intelligence import config
+
+    repo = BigQueryWarehouseRepository(config(), client=SimpleNamespace())
+    warehouse = source()
+    repo._governed_warehouse = warehouse
+    for row in warehouse.rows:
+        row.update(ast=8, tov=3, fg3a=4, fga=11, fg3m=1, fgm=4)
+    games = sorted(
+        r["game_id"]
+        for r in warehouse.rows
+        if r["player_id"] == 1
+        and r["season"] == "2024-25"
+        and r["season_type"] == "Regular Season"
+    )
+    alias, ratio, display = (
+        ("AST/TO", 8 / 3, "2.667") if key == "ast_to" else ("3PAr", 4 / 11, "36.4%")
+    )
+    for dep, override in (
+        (main.get_settings, config),
+        (main.get_repository, lambda: repo),
+        (main.get_agent_client, lambda: None),
+    ):
+        monkeypatch.setitem(main.app.dependency_overrides, dep, override)
+    request = {
+        "question": f"What was Alex Example's {alias} in the 2024-25 regular season?"
+    }
+    with TestClient(main.app) as client:
+        normal, stream = [
+            client.post("/api/agent/ask" + suffix + "?season=2024-25", json=request)
+            for suffix in ("", "/stream")
+        ]
+    assert normal.status_code == stream.status_code == 200
+    (final,) = [
+        json.loads(line[6:])["payload"]
+        for line in stream.text.splitlines()
+        if line.startswith("data: ") and json.loads(line[6:]).get("type") == "final"
+    ]
+    assert normal.json()["semantic_evidence"] == final["semantic_evidence"]
+    for payload in (normal.json(), final):
+        assert payload["status"] == "ok" and display in payload["answer"]
+        assert payload["claim_validation"]["error_count"] == 0
+        assert payload["semantic_evidence"]["metric"]["key"] == key
+        result = payload["semantic_evidence"]["rows"][0]
+        assert sorted(result["game_ids"]) == games
+        assert result["value"] == pytest.approx(ratio, rel=1e-9, abs=1e-9)
+
+
+def test_clock_includes_failed_attempts(tmp_path, monkeypatch):
+    from scripts import metric_trial as clock
+
+    folder = tmp_path / "clock"
+    pin = start(folder, TRIALS[0], "engineer")
+    with pytest.raises(ValueError, match="start"):
+        clock.finish(folder, "f" * 64)
+    with pytest.raises(ValueError, match="frozen"):
+        clock.finish(folder, pin)
+    (folder / "trial.yml").write_text(CATALOG_PATH.read_text())
+    monkeypatch.setattr(clock.subprocess, "run", lambda *a, **kw: None)
+    clock.finish(folder, pin)
+    assert [
+        json.loads(x)["passed"]
+        for x in (folder / "attempts.jsonl").read_text().splitlines()
+    ] == [False, True]
+    with pytest.raises(ValueError, match="completed"):
+        clock.finish(folder, pin)
