@@ -510,6 +510,10 @@ def test_daily_observation_is_separate_redacted_and_time_bounded(directory):
     assert daily_health(directory, NOW + timedelta(days=1)) == {
         "state": "observation overdue"
     }
+    payload["readback"]["profile"] = "core_stats_weekly_3pm_v2"
+    save(directory, "daily-health.json", payload)
+    assert daily_health(directory, NOW)["state"] == "unverified"
+    payload["readback"]["profile"] = "core_stats_weekly_3pm_v3"
     payload["readback"]["data_through"] = "2026-10-25"
     save(directory, "daily-health.json", payload)
     assert daily_health(directory, NOW)["state"] == "unverified"

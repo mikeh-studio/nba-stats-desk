@@ -575,7 +575,8 @@ def daily_health(directory, now):
             record["status"], "unverified"
         )
         if state == "met" and (
-            through < target
+            profile != "v3"
+            or through < target
             or record["before"] != record["after"]
             or probe["reader_verified"] is not True
             or not probe["publication_id"]

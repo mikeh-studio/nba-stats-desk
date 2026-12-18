@@ -157,7 +157,10 @@ def test_isolated_install_does_not_overwrite_or_skip_checks():
 
     client = SimpleNamespace(project=PROJECT, query=query)
     with pytest.raises(ValueError):
-        archive.install(client, steps, approved="unreviewed", cap=100)
+        archive.install(client, manifest(), approved="unreviewed", cap=100)
+    other = SimpleNamespace(project="other-sandbox", query=query)
+    with pytest.raises(ValueError, match="misplaced node"):
+        archive.install(other, manifest(), approved=archive.fingerprint(steps), cap=100)
     assert not statements
     assert all("OR REPLACE" not in step["sql"] for step in steps)
     assert all(
@@ -166,7 +169,9 @@ def test_isolated_install_does_not_overwrite_or_skip_checks():
         for name in re.findall("`([^`]+)`", step["sql"])
     )
     with pytest.raises(ValueError, match="check failed"):
-        archive.install(client, steps, approved=archive.fingerprint(steps), cap=100)
+        archive.install(
+            client, manifest(), approved=archive.fingerprint(steps), cap=100
+        )
     assert len(statements) == 4
     assert all("TABLE FUNCTION" not in sql for sql in statements)
 

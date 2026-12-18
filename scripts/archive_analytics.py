@@ -117,9 +117,12 @@ def fingerprint(steps):
     return hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()
 
 
-def install(client, steps, *, approved, cap):
+def install(client, manifest, *, approved, cap):
     from google.cloud import bigquery
 
+    # The billing project alone cannot constrain fully qualified DDL targets.
+    # Reconstruct the exact allowlisted statements for this client at execution.
+    steps = plan(manifest, client.project)
     if (
         not client.project.endswith("-sandbox")
         or approved != fingerprint(steps)
@@ -148,14 +151,15 @@ def main():
     parser.add_argument("--install-sandbox", metavar="APPROVED_PLAN_SHA256")
     parser.add_argument("--job-byte-cap", type=int, default=0)
     args = parser.parse_args()
-    steps = plan(json.loads(args.manifest.read_text()), args.project)
+    manifest = json.loads(args.manifest.read_text())
+    steps = plan(manifest, args.project)
     result = {"sha256": fingerprint(steps), "steps": steps}
     if args.install_sandbox:
         from google.cloud import bigquery
 
         result["receipts"] = install(
             bigquery.Client(project=args.project),
-            steps,
+            manifest,
             approved=args.install_sandbox,
             cap=args.job_byte_cap,
         )
