@@ -100,6 +100,48 @@ def ids(matrix):
     }
 
 
+def assess_performance(performance, budgets, need):
+    stats = {}
+    need("cost_suite", set(performance) == ids(SQL))
+    for task, bench in performance.items():
+
+        def summarize(samples):
+            times = sorted(s.ms for s in samples)
+            if not times:
+                return {}
+            return {
+                "median": statistics.median(times),
+                "uncached": sum(not s.cache_hit for s in samples),
+                "p95": times[math.ceil(0.95 * len(times)) - 1],
+                "cache_hits": sum(s.cache_hit for s in samples),
+                "failed": sum(s.failed for s in samples),
+                "billed_bytes": sum(s.billed_bytes for s in samples),
+            }
+
+        a, b = summarize(bench.baseline), summarize(bench.candidate)
+        budget = budgets.get(task)
+        stats[task] = {"baseline": a, "candidate": b, "byte_budget": budget}
+        # Check the approved cap and relative cost independently. No division
+        # means a zero-byte baseline cannot hide newly billed scans.
+        need(
+            f"bytes/{task}",
+            bool(a and b)
+            and budget is not None
+            and a["billed_bytes"] <= budget
+            and b["billed_bytes"] <= budget
+            and 5 * b["billed_bytes"] <= 6 * a["billed_bytes"],
+        )
+        need(
+            f"perf/{task}",
+            len(bench.baseline) == len(bench.candidate) == 30
+            and not a["failed"]
+            and not b["failed"]
+            and a["uncached"] == b["uncached"] > 0
+            and Decimal(str(b["p95"])) <= Decimal(str(a["p95"])) * Decimal("1.2"),
+        )
+    return stats
+
+
 def evaluate(e: Evidence, today: date, policy: ReviewPolicy | None = None):
     checks = {}
 
@@ -193,43 +235,7 @@ def evaluate(e: Evidence, today: date, policy: ReviewPolicy | None = None):
         set(dates[:7]).issubset(e.supported_days)
         and all(day < today for day in e.supported_days),
     )
-    stats = {}
-    need("cost_suite", set(e.performance) == ids(SQL))
-    for task, bench in e.performance.items():
-
-        def summarize(samples):
-            times = sorted(s.ms for s in samples)
-            if not times:
-                return {}
-            return {
-                "median": statistics.median(times),
-                "uncached": sum(not s.cache_hit for s in samples),
-                "p95": times[math.ceil(0.95 * len(times)) - 1],
-                "cache_hits": sum(s.cache_hit for s in samples),
-                "failed": sum(s.failed for s in samples),
-                "billed_bytes": sum(s.billed_bytes for s in samples),
-            }
-
-        a, b = summarize(bench.baseline), summarize(bench.candidate)
-        budget = budgets.get(task)
-        stats[task] = {"baseline": a, "candidate": b, "byte_budget": budget}
-        # Check the approved cap and relative cost independently. No division
-        # means a zero-byte baseline cannot hide newly billed scans.
-        need(
-            f"bytes/{task}",
-            bool(a and b)
-            and budget is not None
-            and b["billed_bytes"] <= budget
-            and 5 * b["billed_bytes"] <= 6 * a["billed_bytes"],
-        )
-        need(
-            f"perf/{task}",
-            len(bench.baseline) == len(bench.candidate) == 30
-            and not a["failed"]
-            and not b["failed"]
-            and a["uncached"] == b["uncached"] > 0
-            and Decimal(str(b["p95"])) <= Decimal(str(a["p95"])) * Decimal("1.2"),
-        )
+    stats = assess_performance(e.performance, budgets, need)
     blockers = sorted(k for k, v in checks.items() if not v)
     # A single review bundle moves all dimensions together. Never advertise partial credit.
     ratings = {k: base if blockers else 9 for k, (_, base) in WEIGHTS.items()}

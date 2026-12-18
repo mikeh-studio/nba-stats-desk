@@ -133,3 +133,244 @@ def test_execution_requires_nonempty_digest(tmp_path, monkeypatch, capsys):
     assert error.value.code == 2
     assert not capsys.readouterr().out
     assert not log.exists()
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    policy, conf = inputs()
+    conf["freeze"] = dict(
+        analyst="one",
+        reviewer="two",
+        approval_reference="scope",
+        games_sha256="a" * 64,
+        teams_sha256="b" * 64,
+        releases_sha256="c" * 64,
+        negative_sha256="d" * 64,
+        access_sha256="e" * 64,
+        max_billed_bytes=12000,
+    )
+    _, digest = bench.specification(policy, conf)
+    log = []
+
+    def sample(*args):
+        return dict(
+            ms=10, billed_bytes=10, failed=False, cache_hit=False
+        ), f"job-{len(log)}"
+
+    monkeypatch.setattr(bench, "sample", sample)
+    bench.run(
+        SimpleNamespace(project=conf["candidate"]), policy, conf, digest, log.append
+    )
+    return policy, conf, digest, log
+
+
+def test_rebuild_from_pinned_log(recorded):
+    report = bench.audit(*recorded)
+    assert report["jobs"] == 1200 and report["billed_bytes"] == 12000
+    assert report["status"] == "ready_for_review"
+    assert report["performance"]["summary-01"]["baseline"]["p95"] == 10
+    policy, conf, _, _ = recorded
+    conf["freeze"]["max_billed_bytes"] -= 1
+    with pytest.raises(ValueError):
+        bench.review_freeze(conf, policy)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "order",
+        "omitted",
+        "extra",
+        "query",
+        "run",
+        "repeat",
+        "fail",
+        "budget",
+        "cache",
+        "p95",
+        "relative",
+    ],
+)
+def test_reject_benchmark_tampering(recorded, change):
+    log = recorded[-1]
+    first = log[0]
+    if change == "order":
+        log[0], log[1] = log[1], log[0]
+    if change == "omitted":
+        log.pop()
+    if change == "extra":
+        log.append(first)
+    if change == "query":
+        first["query_sha256"] = "e" * 64
+    if change == "run":
+        first["run_id"] = "d" * 32
+    if change == "repeat":
+        first["job_id"] = log[1]["job_id"]
+    if change == "fail":
+        first["failed"] = True
+    if change == "budget":
+        first["billed_bytes"] = 11
+    if change == "cache":
+        first["cache_hit"] = True
+    if change == "p95":
+        log[1]["ms"] = log[2]["ms"] = 13
+    if change == "relative":
+        for row in log[:60]:
+            if row["lane"] == "baseline":
+                row["billed_bytes"] = 8
+    if change in {"budget", "cache", "p95", "relative"}:
+        assert bench.audit(*recorded)["status"] == "hold"
+    else:
+        with pytest.raises(ValueError):
+            bench.audit(*recorded)
+
+
+def test_pinned_archive_review(tmp_path, monkeypatch, capsys, recorded):
+    import hashlib
+    from datetime import datetime, timedelta, timezone
+
+    from scripts import archive_review as review
+
+    policy, config, _, log = recorded
+    freeze = config["freeze"]
+    now = datetime.now(timezone.utc)
+
+    def at(seconds):
+        return (now + timedelta(seconds=seconds)).isoformat()
+
+    access = dict(
+        analyst="one",
+        reviewer="two",
+        signature_reference="signed",
+        checked_at=at(-600),
+        expires_at=at(600),
+        projects={},
+    )
+    for project in (config["baseline"], config["candidate"]):
+        scope = {
+            k: freeze[k]
+            for k in (
+                "games_sha256",
+                "teams_sha256",
+                "releases_sha256",
+                "negative_sha256",
+            )
+        }
+        scope["checks"] = {
+            k: dict(result="allowed", reference=project + k)
+            for k in ("summary", "team_view", "metric")
+        }
+        for k in ("other_workspace", "write", "direct_archive"):
+            scope["checks"][k] = dict(
+                result="denied",
+                target_verified=True,
+                reason="accessDenied",
+                reference=project + k,
+            )
+        access["projects"][project] = scope
+
+    def save(name, value):
+        raw = value if isinstance(value, str) else json.dumps(value)
+        path = tmp_path / name
+        path.write_text(raw)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    freeze["access_sha256"] = save("access", access)
+    _, digest = bench.specification(policy, config)
+    for row in log:
+        row["digest"] = digest
+    checks = []
+    for case, expected in config["expected"].items():
+        for channel in ("api", "json", "sse"):
+            for cache in ("cold", "warm"):
+                checks.append(
+                    dict(
+                        **expected,
+                        player=101,
+                        case=case,
+                        channel=channel,
+                        cache=cache,
+                        trace_sha256=hashlib.sha256(
+                            str(len(checks)).encode()
+                        ).hexdigest(),
+                    )
+                )
+    seasons = {
+        name: dict(
+            games=1230,
+            team_rows=2460,
+            player_rows=26500,
+            objects_sha256="a" * 64,
+            rows_sha256="b" * 64,
+            keys_sha256="c" * 64,
+            games_sha256="d" * 64,
+            scores_sha256="e" * 64,
+        )
+        for name in ("2023-24", "2024-25", "2025-26")
+    }
+    restore = dict(
+        started=at(-50),
+        restored=at(-20),
+        cleaned=at(-10),
+        project=config["candidate"],
+        releases_sha256=freeze["releases_sha256"],
+        reviewer="two",
+        source="retained",
+        copy="isolated",
+        signature_reference="signed",
+        cleanup_reference="inventory",
+        private_verified=True,
+        source_unchanged=True,
+        before=seasons,
+        after=seasons,
+    )
+    proof = dict(
+        checks=checks, recovery=restore, workload_sha256=digest, run_id=log[0]["run_id"]
+    )
+    save("policy", policy.model_dump_json())
+    save("config", config)
+    pin = save("log", "\n".join(json.dumps(row) for row in log))
+    proof_pin = save("proof", proof)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark",
+            str(tmp_path / "policy"),
+            str(tmp_path / "config"),
+            "--audit",
+            digest,
+            "--access",
+            str(tmp_path / "access"),
+            "--log",
+            str(tmp_path / "log"),
+            "--log-sha256",
+            pin,
+            "--proof",
+            str(tmp_path / "proof"),
+            "--proof-sha256",
+            proof_pin,
+        ],
+    )
+    bench.main()
+    report = json.loads(capsys.readouterr().out)
+    assert (
+        report["status"] == "ready_for_review"
+        and report["consumer_checks"] == 120
+        and report["restore_seconds"] == 30
+    )
+    save("proof", dict(proof, checks=[]))
+    with pytest.raises(ValueError, match="digest"):
+        bench.main()
+    access["projects"][config["candidate"]]["checks"]["direct_archive"]["reason"] = (
+        "notFound"
+    )
+    with pytest.raises(ValueError, match="inconclusive"):
+        review.access(config, access, now)
+    proof["checks"][-1]["value"] = 0
+    with pytest.raises(ValueError, match="answer"):
+        review.parity(config, proof, digest, log[0]["run_id"])
+    with pytest.raises(ValueError, match="restore"):
+        review.recovery(config, dict(restore, after={}), now)
+    with pytest.raises(ValueError, match="cleanup"):
+        review.recovery(config, dict(restore, copy="retained"), now)

@@ -4,12 +4,23 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
+from scripts import archive_review
 from scripts.archive_analytics import validate_project
-from scripts.warehouse_readiness import SQL, ReviewPolicy, ids, parse
+from scripts.warehouse_readiness import (
+    SQL,
+    Benchmark,
+    ReviewPolicy,
+    Sample,
+    assess_performance,
+    ids,
+    parse,
+)
 
 SUMMARY = (
     ("pts", "average"),
@@ -107,7 +118,7 @@ def specification(policy, config):
     return queries, hashlib.sha256(raw.encode()).hexdigest()
 
 
-def sample(client, sql, cap, expected):
+def sample(client, sql, cap, expected, analyst=None):
     from google.cloud import bigquery
 
     cfg = bigquery.QueryJobConfig(
@@ -121,6 +132,8 @@ def sample(client, sql, cap, expected):
     elapsed = (time.monotonic() - start) * 1000
     if len(rows) != 1 or job.cache_hit is not False or job.total_bytes_billed is None:
         raise ValueError("unexpected result count, cache or billing metadata")
+    if analyst is not None and job.user_email != analyst:
+        raise ValueError("unexpected analyst identity")
     row = rows[0]
     actual = row["value"]
     target = expected["value"]
@@ -166,7 +179,12 @@ def run(client, policy, config, approved, record):
                     query_sha256=hashlib.sha256(sql.encode()).hexdigest(),
                 )
                 try:
-                    data, job_id = sample(client, sql, cap, config["expected"][case])
+                    identity = (
+                        [config["freeze"]["analyst"]] if "freeze" in config else []
+                    )
+                    data, job_id = sample(
+                        client, sql, cap, config["expected"][case], *identity
+                    )
                     if not 0 <= data["billed_bytes"] <= cap:
                         raise ValueError("aggregate case budget exceeded")
                 except Exception as exc:
@@ -182,16 +200,142 @@ def run(client, policy, config, approved, record):
     )
 
 
+def review_freeze(config, policy):
+    freeze = config["freeze"]
+    if (
+        not freeze["analyst"].strip()
+        or not freeze["reviewer"].strip()
+        or freeze["analyst"].strip().casefold() == freeze["reviewer"].strip().casefold()
+        or not freeze["approval_reference"].strip()
+        or type(freeze["max_billed_bytes"]) is not int
+        or freeze["max_billed_bytes"] < 2 * sum(policy.byte_budgets.values())
+        or not all(
+            re.fullmatch("[a-f0-9]{64}", freeze[key])
+            for key in (
+                "games_sha256",
+                "teams_sha256",
+                "releases_sha256",
+                "negative_sha256",
+                "access_sha256",
+            )
+        )
+        or freeze["games_sha256"] == freeze["teams_sha256"]
+    ):
+        raise ValueError("incomplete freeze or insufficient total authorization")
+
+
+def audit(policy, config, approved, records):
+    """Reconstruct results from the original ordered job log, without querying."""
+    queries, digest = specification(policy, config)
+    review_freeze(config, policy)
+    if digest != approved:
+        raise ValueError("unapproved log")
+    records = iter(records)
+    jobs = set()
+    run_id = None
+    performance = {}
+    for case in sorted(ids(SQL)):
+        samples = {"baseline": [], "candidate": []}
+        for trial in range(30):
+            for lane in (
+                ("candidate", "baseline") if trial % 2 else ("baseline", "candidate")
+            ):
+                row = next(records, None)
+                if not row or row.get("failed") is not False:
+                    raise ValueError("failed or incomplete run")
+                if run_id is None:
+                    run_id = row["run_id"]
+                job = row["job_id"]
+                if (
+                    not re.fullmatch("[a-f0-9]{32}", run_id)
+                    or row["run_id"] != run_id
+                    or not re.fullmatch("[a-zA-Z0-9_-]+", job)
+                    or job in jobs
+                    or row["digest"] != approved
+                    or row["case"] != case
+                    or row["lane"] != lane
+                    or type(row["trial"]) is not int
+                    or row["trial"] != trial
+                    or row["query_sha256"]
+                    != hashlib.sha256(queries[lane][case].encode()).hexdigest()
+                ):
+                    raise ValueError("ambiguous or inconsistent trial")
+                jobs.add(job)
+                samples[lane].append(
+                    Sample.model_validate({k: row[k] for k in Sample.model_fields})
+                )
+        performance[case] = Benchmark(**samples)
+    if list(records):
+        raise ValueError("extra trials")
+    failures = []
+
+    def need(key, ok):
+        if not ok:
+            failures.append(key)
+
+    stats = assess_performance(performance, policy.byte_budgets, need)
+    return dict(
+        status="hold" if failures else "ready_for_review",
+        blockers=failures,
+        run_id=run_id,
+        sha256=digest,
+        jobs=len(jobs),
+        performance=stats,
+        billed_bytes=sum(
+            sample.billed_bytes
+            for pair in performance.values()
+            for sample in pair.baseline + pair.candidate
+        ),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("policy", type=Path)
     parser.add_argument("config", type=Path)
-    parser.add_argument("--run", metavar="FROZEN_DIGEST")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--run", metavar="FROZEN_DIGEST")
+    action.add_argument("--audit", metavar="FROZEN_DIGEST")
+    parser.add_argument("--log-sha256")
+    parser.add_argument("--access", type=Path)
+    parser.add_argument("--proof", type=Path)
+    parser.add_argument("--proof-sha256")
     parser.add_argument("--log", type=Path)
     args = parser.parse_args()
     policy = parse(args.policy.read_text(), ReviewPolicy)
     config = json.loads(args.config.read_text())
     queries, digest = specification(policy, config)
+    if args.audit is not None or args.run is not None:
+        if not args.access:
+            parser.error("provide signed access evidence")
+        review_freeze(config, policy)
+        archive_review.access(
+            config,
+            archive_review.pinned(args.access, config["freeze"]["access_sha256"]),
+            datetime.now(timezone.utc),
+        )
+    if args.audit is not None:
+        if not args.log or not args.log_sha256:
+            parser.error("an independently pinned log is required")
+        raw = args.log.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != args.log_sha256:
+            parser.error("log digest mismatch")
+        report = audit(
+            policy, config, args.audit, (json.loads(line) for line in raw.splitlines())
+        )
+        if not args.proof or not args.proof_sha256:
+            parser.error("provide pinned parity and recovery evidence")
+        proof = archive_review.pinned(args.proof, args.proof_sha256)
+        report["consumer_checks"] = archive_review.parity(
+            config, proof, digest, report["run_id"]
+        )
+        report["restore_seconds"] = archive_review.recovery(
+            config, proof["recovery"], datetime.now(timezone.utc)
+        )
+        print(json.dumps(report, indent=2))
+        if report["blockers"]:
+            raise SystemExit(1)
+        return
     if args.run is None:
         print(json.dumps({"queries": queries, "sha256": digest}, indent=2))
         return
