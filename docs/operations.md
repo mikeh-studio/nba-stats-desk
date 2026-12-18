@@ -861,6 +861,15 @@ within 12 hours. This display grants no authority. For expiry or a failed
 check, withhold current results, inspect the candidate and recheck the
 selected generation before any authorized promotion. Never extend deadlines.
 
+Separately, atomically replace a private `daily-health.json` in the same
+directory with the latest noon observer output. The optional Jobs banner
+shows only the Eastern deadline verdict, target, actual cutoff, lag, generation,
+profile version and reader check time. The projection uses `started`, `status`,
+`before` and `after` selection snapshots and the `readback` probe. A previous
+day's success is overdue five minutes after the next noon. This is a historical
+deadline observation. Current eligibility still requires the release probe.
+Keep receipt references, internal IDs, identities and incident records private.
+
 ## Offline warehouse readiness
 
 Keep one private evidence bundle per release and test version. Run
