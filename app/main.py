@@ -115,7 +115,7 @@ from app.telemetry import instrument_compare_view, instrument_player_view
 from app.what_changed import ComparisonPeriod, SeasonPhase, WhatChangedUnavailable
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_VERSION = "20261217-private-workspaces"
+STATIC_VERSION = "20261218-durable-workspaces"
 
 
 def _static_js_modules() -> tuple[str, ...]:
@@ -430,7 +430,12 @@ async def _lifespan(application: FastAPI):
     async def reap():
         while True:
             await asyncio.sleep(60)
-            await asyncio.to_thread(workspaces.cleanup)
+            try:
+                await asyncio.to_thread(workspaces.cleanup)
+            except HTTPException:
+                logging.getLogger(__name__).warning(
+                    "Workspace cleanup unavailable. Retrying in one minute."
+                )
 
     job = asyncio.create_task(reap())
     try:
@@ -2593,6 +2598,7 @@ def ask_page(
         ),
         "tracking_cap": TRACKING_CAP,
         "workspaces_enabled": workspaces.enabled(),
+        "durable_workspaces": workspaces.workspace_db.configured(),
         "ask_claim_enforcement": settings.ask_claim_enforcement,
         "ask_local_espn_dev": settings.ask_local_espn_dev,
         "agent_enabled": settings.openai_agent_enabled,

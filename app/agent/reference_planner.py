@@ -11,7 +11,7 @@ from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from app.agent import intelligence_contract as api
-from app.agent.catalog import load_semantic_catalog
+from app.agent.catalog import GOVERNED_ONLY_TIER, load_semantic_catalog
 from app.agent.plan_execution import plan_schema
 from app.agent.scope_policy import explicit_aggregation
 from app.agent.semantics import GAME_SHARE_PERCENT, SemanticError, load_contract
@@ -31,6 +31,7 @@ _METRICS = {
     "turnovers": "tov",
     "minutes": "min",
     "three pointers": "fg3m",
+    "three-pointers made": "fg3m",
     "field goal percentage": "fg_pct",
     "three point percentage": "fg3_pct",
     "free throw percentage": "ft_pct",
@@ -42,10 +43,19 @@ _METRICS = {
 _RATES = {
     key for key, m in load_contract().metrics.items() if "compare" in m.operations
 }
-for key in _RATES:
+# Direct governed counts opt into the same exact-match grammar as rates.
+_DIRECT_COUNTS = {
+    key
+    for key, metric in load_contract().metrics.items()
+    if metric.unit == "count"
+    and metric.numerator == key
+    and not metric.denominator
+    and load_semantic_catalog().metrics[key].tier == GOVERNED_ONLY_TIER
+}
+for key in sorted(_RATES | _DIRECT_COUNTS):
     for alias in load_semantic_catalog().metrics[key].aliases:
         if _METRICS.setdefault(alias.casefold(), key) != key:
-            raise ValueError("Ambiguous rate alias")
+            raise ValueError("Ambiguous metric alias")
 
 
 def _ratio(key):
@@ -287,9 +297,10 @@ class ReferenceProvider:
             )
             return api.QueryPlan("metrics", "compare", (query, baseline))
         patterns = (
+            rf"how many (?P<metric>{_SIMPLE_COUNT_METRIC}) (?P<mode>per game) did (?P<name>.+?) average {_PERIOD}",
             rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<metric>{_SIMPLE_RATIO_METRIC}) {_PERIOD}",
             rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<metric>{_SIMPLE_COUNT_METRIC}) {_MODE} {_PERIOD}",
-            rf"(?:show |what (?:is|was) )?(?P<name>.+?)(?:'s)? (?P<mode>total) (?P<metric>{_SIMPLE_COUNT_METRIC}) {_PERIOD}",
+            rf"(?:show |what (?:is|was|were|are) )?(?P<name>.+?)(?:'s)? (?P<mode>total) (?P<metric>{_SIMPLE_COUNT_METRIC}) {_PERIOD}",
         )
         match = next(
             (m for pattern in patterns if (m := re.fullmatch(pattern, text))), None
@@ -310,6 +321,7 @@ LEADER_METRICS = {
     "blocks": "blk",
     "threes": "fg3m",
     "three pointers": "fg3m",
+    "three-pointers made": "fg3m",
     "3 pointers": "fg3m",
     "three pointers made": "fg3m",
     "3pts": "fg3m",

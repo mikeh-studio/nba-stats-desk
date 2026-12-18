@@ -1,4 +1,4 @@
-"""Single-process, opt-in workspace pilot for owner-approved runs."""
+"""Opt-in workspace pilots for owner-approved runs."""
 
 import hashlib
 import hmac
@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal, NamedTuple
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import accounts
+from app import accounts, workspace_db
 from app.agent.semantic_source import snapshot_evidence
 from app.agent.semantics import Metric, aggregate, load_contract
 from app.seasons import DEFAULT_SEASON, SEASONS
@@ -55,7 +55,9 @@ def shared_deployment_reason():
 
 
 def enabled():
-    return os.getenv("NBA_WORKSPACES") == "local" and not shared_deployment_reason()
+    return workspace_db.configured() or (
+        os.getenv("NBA_WORKSPACES") == "local" and not shared_deployment_reason()
+    )
 
 
 def check(ok, status=404, reason="Workspace unavailable"):
@@ -146,6 +148,8 @@ class Principal:
         with accounts._service():
             user = accounts._verify_cookie(self.cookie)
         check(user and user["uid"] == self.uid, 401, "Session expired")
+        if workspace_db.configured():
+            check(not user.get("_tenant_scoped"))
 
 
 def principal(request: Request):
@@ -154,6 +158,10 @@ def principal(request: Request):
     cookie = request.cookies.get(accounts.SESSION_COOKIE)
     if not cookie:
         raise HTTPException(401, "Sign in required")
+    if workspace_db.configured():
+        account = accounts._account_user(request)
+        check(account is not None and not account.get("_tenant_scoped"))
+        return Principal(workspace_db.binding(uid), cookie, uid)
     owner = hmac.digest(SECRET, json.dumps([uid, cookie]).encode(), "sha256").hex()
     return Principal(owner, cookie, uid)
 
@@ -600,23 +608,29 @@ class Store:
 store = Store()
 
 
+def backend():
+    return workspace_db if workspace_db.configured() else store
+
+
 def writable():
     check(os.getenv("NBA_WORKSPACE_WRITES") == "1", 403, "Writes disabled")
 
 
 @router.post("/grants")
 def delegate(task: Task, user: Owner):
-    return store.grant(user, task)
+    return backend().grant(user, task)
 
 
 @router.post("/agent")
 def agent_task(task: Grant, user: Owner):
     """Run an approved plan under its owner's session using an expiring retry token."""
-    return store.run(user, task.grant)
+    return backend().run(user, task.grant)
 
 
 @router.post("/cancel")
 def cancel(task: Grant, user: Owner):
+    if workspace_db.configured():
+        return workspace_db.cancel(user, task.grant)
     with store.lock:
         g = store.active(user, task.grant)
         g["state"] = "cancelled"
@@ -625,6 +639,8 @@ def cancel(task: Grant, user: Owner):
 
 @router.get("")
 def listing(user: Owner):
+    if workspace_db.configured():
+        return workspace_db.listing(user)
     with store.lock:
         store.sweep()
         return {
@@ -644,11 +660,13 @@ def listing(user: Owner):
 
 @router.get("/{wid}")
 def reopen(wid: str, user: Owner, run_id: str | None = None):
-    return store.read(user, wid, run_id)
+    return backend().read(user, wid, run_id)
 
 
 @router.patch("/{wid}")
 def rename(wid: str, payload: Title, user: Owner):
+    if workspace_db.configured():
+        return workspace_db.rename(user, wid, payload.title)
     writable()
     with store.lock:
         w = store.space(user, wid)
@@ -659,12 +677,14 @@ def rename(wid: str, payload: Title, user: Owner):
 
 @router.delete("/{wid}")
 def delete(wid: str, user: Owner):
-    store.remove(user, wid)
+    backend().remove(user, wid)
     return {"status": "deleted"}
 
 
 @router.post("/{wid}/fork")
 def fork(wid: str, payload: Title, user: Owner):
+    if workspace_db.configured():
+        return workspace_db.derive(user, wid, payload.title)
     writable()
     run = store.read(user, wid)["run"]
     with store.lock:
@@ -676,14 +696,16 @@ def fork(wid: str, payload: Title, user: Owner):
 
 
 @router.post("/{wid}/reproduce")
-def reproduce(wid: str, user: Owner):
+def reproduce(wid: str, user: Owner, run_id: str | None = None):
+    if workspace_db.configured():
+        return workspace_db.reproduce(user, wid, run_id)
     writable()
-    frozen = store.read(user, wid)["run"]
+    frozen = store.read(user, wid, run_id)["run"]
     with store.reproduction(user):
         source, _, _ = read_source(frozen["source"])
         result = calculate(source, Plan.model_validate(frozen["plan"]))
     user.recheck()
-    current = store.read(user, wid)["run"]
+    current = store.read(user, wid, run_id)["run"]
     check(
         frozen["id"] == current["id"] and fingerprint(result) == current["hash"],
         409,
@@ -694,6 +716,8 @@ def reproduce(wid: str, user: Owner):
 
 @router.post("/{wid}/propose")
 def propose(wid: str, user: Owner):
+    if workspace_db.configured():
+        return workspace_db.derive(user, wid)
     writable()
     run = store.read(user, wid)["run"]
     with store.lock:
@@ -711,5 +735,7 @@ def propose(wid: str, user: Owner):
 
 
 def cleanup():
+    if workspace_db.configured():
+        return workspace_db.cleanup()
     with store.lock:
         store.sweep()

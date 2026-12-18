@@ -239,7 +239,23 @@ def main():
     )
     p.add_argument("--formula-cache", action="store_true")
     p.add_argument("--cohort-cache", action="store_true")
+    p.add_argument(
+        "--reference",
+        action="store_true",
+        help="Use the offline reference planner, ignoring scripted plans",
+    )
     args = p.parse_args()
+    if args.reference and (
+        args.live
+        or args.record_cassettes
+        or args.replay_cassettes
+        or args.codex_cli
+        or args.model
+        or args.provider
+    ):
+        p.error(
+            "--reference is offline and incompatible with model or cassette options"
+        )
     if args.codex_cli and (not args.live or args.provider not in (None, "openai")):
         p.error("--codex-cli requires --live and the openai provider")
     replay_manifest = None
@@ -405,6 +421,8 @@ def main():
             "ASK_EVAL_MAX_CALLS": str(args.max_model_calls or 0),
             "ASK_EVAL_CALL_LOG": str((args.output / "model-calls.jsonl").resolve()),
         }
+        if args.reference:
+            env["ASK_EVAL_INTELLIGENCE"] = "reference"
         env.pop("ASK_EVAL_INPUT_DIR", None)
         if args.input_dir is not None:
             env["ASK_EVAL_INPUT_DIR"] = str(input_dir.resolve())
@@ -479,6 +497,10 @@ def main():
             )
         with httpx.Client(base_url=url) as client:
             runtime = client.get("/__eval/metadata").json()
+            if args.reference and (
+                runtime.get("planner") != "reference" or runtime.get("model_calls") != 0
+            ):
+                raise ValueError("Reference execution was not verified")
             cassette_status = client.post("/__eval/finalize").json()
         if (
             codex_transport
@@ -534,13 +556,19 @@ def main():
             if args.record_cassettes
             else "live_planner_" + source.get("source_kind", "synthetic") + "_http"
             if args.live or args.replay_cassettes
+            else "reference_frozen_source_http"
+            if args.reference
             else "controlled_planner_frozen_source_http",
             "provider": args.provider
             if args.live or args.replay_cassettes
+            else "reference"
+            if args.reference
             else "controlled",
             "transport": runtime["transport"],
             "model": args.model
             if args.live or args.replay_cassettes
+            else "reference"
+            if args.reference
             else "predeclared-plan",
             "human_reviewed": False,
             "corpus_summary": corpus_summary,
@@ -597,6 +625,8 @@ def main():
                 if args.replay_cassettes
                 else "Single live-model run per transport; not a statistically powered model comparison."
                 if args.live
+                else "Offline reference results do not measure model planner quality."
+                if args.reference
                 else "Controlled plans do not measure language interpretation or real model accuracy.",
                 "Cases await human review. Production facts and profiles are frozen; warehouse completeness is not independently verified."
                 if source.get("source_kind") == "production_snapshot"

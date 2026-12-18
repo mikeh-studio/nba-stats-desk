@@ -924,3 +924,5 @@ minutes and recovery or withdrawal within 60. Require the release owner's
 rollback evidence. Enable archive queries, Ask and workspace writes separately.
 On a mismatch withhold the affected scope. Revoke grants and stop workspace
 access on isolation failure. Only revert to a still-authorized release.
+
+Use the [planner and pilot evidence gate](metric-onboarding.md#planner-and-pilot-review) to verify the frozen reports and the [single-host workspace pilot](workspace-pilot.md) before independent review.

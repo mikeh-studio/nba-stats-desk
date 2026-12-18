@@ -5,7 +5,7 @@ export function privateSpaces(root, request) {
   const list = root.querySelector("[data-spaces]");
   const status = root.querySelector("[role=status]");
   const cancel = root.querySelector("[data-cancel]");
-  let revision = 0, grant, timer, pending;
+  let revision = 0, grant, timer, recheck, pending;
   let busy = false;
   const lock = value => {
     busy = value;
@@ -16,6 +16,7 @@ export function privateSpaces(root, request) {
   const reset = () => {
     revision++;
     clearTimeout(timer);
+    clearTimeout(recheck);
     grant = pending = null;
     lock(false);
     form.reset();
@@ -45,6 +46,8 @@ export function privateSpaces(root, request) {
       if (revision !== ticket) throw Error();
       return result;
     };
+    clearTimeout(timer);
+    clearTimeout(recheck);
     report.replaceChildren();
     status.textContent = "Checking access…";
     try {
@@ -68,9 +71,32 @@ export function privateSpaces(root, request) {
           }
         }
         if (changed !== null) add(report, "p", changed ? "Result or source changed" : "Unchanged");
-        timer = setTimeout(() => { if (revision === ticket) report.replaceChildren(); }, Math.max(0, Math.min(2147483647, until * 1000 - Date.now())));
+        const path = "/" + result.id;
+        const pin = "?run_id=" + encodeURIComponent(result.run.id);
+        for (const [i, id] of (result.versions || []).entries()) {
+          if (id !== result.run.id) add(report, "button", "Open v" + (i + 1),
+            c => c(path + "?run_id=" + encodeURIComponent(id)));
+        }
+        add(report, "button", "Reproduce this version", c => c(path + "/reproduce" + pin, "POST"));
+        const hide = () => {
+          if (revision !== ticket) return;
+          clearTimeout(recheck);
+          report.replaceChildren();
+          status.textContent = "Access expired or changed. Reopen to check again.";
+        };
+        // Never restore old data after an account switch, deletion or lost authority.
+        const verify = async () => {
+          if (revision !== ticket || !report.hasChildNodes()) return;
+          try {
+            const fresh = await call(path + pin);
+            if (fresh.run.hash !== result.run.hash) return hide();
+            if (revision === ticket && report.hasChildNodes()) recheck = setTimeout(verify, 30000);
+          } catch { hide(); }
+        };
+        timer = setTimeout(hide, Math.max(0, Math.min(2147483647, until * 1000 - Date.now())));
+        recheck = setTimeout(verify, 30000);
       }
-      status.textContent = result?.status || "Private to this session";
+      status.textContent = result?.status || "Private workspace";
       let workspaces;
       try {
         ({workspaces} = await call());

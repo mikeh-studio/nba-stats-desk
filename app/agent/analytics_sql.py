@@ -50,9 +50,9 @@ def projection(m, aggregation):
     return f"SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN {numerator} END AS numerator, CASE WHEN COUNT(*)>0 THEN {denominator} END AS denominator FROM scoped WHERE {valid}"
 
 
-def table_function():
+def table_function(contract=None):
     branches = []
-    for m in load_contract().metrics.values():
+    for m in (contract or load_contract()).metrics.values():
         if not re.fullmatch("[a-z][a-z0-9_]*", m.key):
             raise ValueError("Invalid key")
         for agg in m.aggregations:
@@ -91,11 +91,13 @@ SELECT CASE WHEN value IS NULL THEN 'unavailable' WHEN valid_games<observed_game
 """
 
 
-def generate():
+def generate(contract=None):
     return {
-        "contracts/ask_serving_metrics.json": json.dumps(metric_matrix(), indent=2)
+        "contracts/ask_serving_metrics.json": json.dumps(
+            metric_matrix(contract), indent=2
+        )
         + "\n",
-        "contracts/player_metric.sql": table_function(),
+        "contracts/player_metric.sql": table_function(contract),
     }
 
 

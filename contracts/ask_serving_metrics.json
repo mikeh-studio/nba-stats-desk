@@ -345,6 +345,35 @@
     "routing_enabled": false
   },
   {
+    "key": "fgm",
+    "label": "FGM",
+    "numerator": "fgm",
+    "denominator": null,
+    "attempt_field": null,
+    "unit": "count",
+    "direction": "higher",
+    "components": [
+      "fgm"
+    ],
+    "aggregations": [
+      "total",
+      "average"
+    ],
+    "operations": [
+      "summary",
+      "rank",
+      "percentile",
+      "game_log"
+    ],
+    "contract_version": "nba_semantics/0.1",
+    "valid_set": "required components present on the same appearance; nonfinite/non-numeric data rejected",
+    "null_policy": "unavailable without valid games or with zero ratio denominator",
+    "phase_composition": "disjoint membership; same publication/player/season",
+    "qualification_min_games": 5,
+    "pilot_eligible": false,
+    "routing_enabled": false
+  },
+  {
     "key": "fga",
     "label": "FGA",
     "numerator": "fga",

@@ -180,7 +180,12 @@ def _verify_cookie(cookie: str):
         claims = auth.verify_session_cookie(
             cookie, check_revoked=True, app=_firebase_app()
         )
-        return _google_user(claims)
+        user = _google_user(claims)
+        # Keep the verified tenant marker server-side. A project-scoped
+        # workspace must never accept a tenant-local subject with the same UID.
+        if user and "tenant" in claims.get("firebase", {}):
+            user["_tenant_scoped"] = True
+        return user
     except auth.CertificateFetchError:
         raise
     except (
@@ -225,6 +230,8 @@ def _bound_uid(request: Request) -> str:
 
 def _state(user: dict | None) -> dict:
     config = _public_config()
+    if user and "_tenant_scoped" in user:
+        user = {k: v for k, v in user.items() if k != "_tenant_scoped"}
     return {"enabled": bool(config), "firebase": config, "user": user}
 
 

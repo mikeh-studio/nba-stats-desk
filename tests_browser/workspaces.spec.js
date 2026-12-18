@@ -98,3 +98,32 @@ test("a terminal 503 requires fresh approval and a new task key", async ({page})
   await expect(panel.getByRole("status")).toContainText("completed");
   expect(await page.evaluate(() => new Set(window.taskKeys).size)).toBe(2);
 });
+
+test("a withdrawn pinned report disappears even while the panel stays open", async ({page}) => {
+  await page.goto("/ask");
+  await page.clock.install();
+  await page.evaluate(async markup => {
+    const {privateSpaces} = await import("/static/workspaces.js");
+    const host = document.createElement("section");
+    host.id = "pinned";
+    host.innerHTML = markup;
+    document.body.prepend(host);
+    privateSpaces(host.querySelector("details"), async url => {
+      if (url.endsWith("/workspaces")) return {workspaces:[{id:"mine",title:"My report",versions:2,plan:{}}]};
+      if (url.endsWith("/mine")) return {
+        id:"mine",title:"My report",versions:["first","next"],
+        run:{id:"next",hash:"ok",artifact:{rows:[]},until:Date.now()/1000+600,bytes_read:10,changed:false}
+      };
+      if (url.endsWith("/mine?run_id=next")) throw Error("access withdrawn");
+      throw Error("unknown route");
+    });
+  }, readFileSync("app/templates/workspace.html", "utf8"));
+  const root = page.locator("#pinned");
+  await root.locator("summary").click();
+  await root.getByRole("button", {name:"Open",exact:true}).click();
+  await expect(root.locator("[data-report]")).toContainText("My report");
+  await expect(root.getByText("Open v1")).toBeVisible();
+  await page.clock.fastForward(31000);
+  await expect(root.locator("[data-report]")).toBeEmpty();
+  await expect(root.locator("[role=status]")).toContainText("Access expired");
+});
