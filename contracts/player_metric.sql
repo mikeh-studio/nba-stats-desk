@@ -60,6 +60,10 @@ SELECT 'min' AS metric_key, 'total' AS aggregation, 1 AS metric_version, t.* FRO
 UNION ALL
 SELECT 'min' AS metric_key, 'average' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(min) END AS numerator, CASE WHEN COUNT(*)>0 THEN COUNT(*) END AS denominator FROM scoped WHERE min IS NOT NULL) t
 UNION ALL
+SELECT 'fgm' AS metric_key, 'total' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(fgm) END AS numerator, CASE WHEN COUNT(*)>0 THEN NULL END AS denominator FROM scoped WHERE fgm IS NOT NULL) t
+UNION ALL
+SELECT 'fgm' AS metric_key, 'average' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(fgm) END AS numerator, CASE WHEN COUNT(*)>0 THEN COUNT(*) END AS denominator FROM scoped WHERE fgm IS NOT NULL) t
+UNION ALL
 SELECT 'fga' AS metric_key, 'total' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(fga) END AS numerator, CASE WHEN COUNT(*)>0 THEN NULL END AS denominator FROM scoped WHERE fga IS NOT NULL) t
 UNION ALL
 SELECT 'fga' AS metric_key, 'average' AS aggregation, 1 AS metric_version, t.* FROM (SELECT COUNT(*) AS valid_games, CASE WHEN COUNT(*)>0 THEN SUM(fga) END AS numerator, CASE WHEN COUNT(*)>0 THEN COUNT(*) END AS denominator FROM scoped WHERE fga IS NOT NULL) t

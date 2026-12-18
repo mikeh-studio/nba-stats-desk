@@ -793,3 +793,5 @@ the same count and game coverage. Counts display as whole numbers. Requests
 for multiple totals or unsupported metrics require clarification.
 When adding another tier, or extending a tier, update the explicit catalog
 inventory in tests/test_agent_tools.py and regenerate both SQL and JSON.
+
+See [metric onboarding](metric-onboarding.md) for repeatable definition trials, reference questions and private release review.

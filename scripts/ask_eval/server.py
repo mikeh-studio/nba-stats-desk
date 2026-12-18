@@ -260,6 +260,7 @@ def evaluation_metadata():
         "source_kind": source.get("source_kind", "synthetic"),
         "model_usage": budget.records,
         "live": live_mode,
+        "planner": getattr(settings(), "ask_intelligence_provider", None),
         "transport": "codex_cli"
         if codex_mode
         else "provider_api"

@@ -1,6 +1,6 @@
 <details data-private-space>
   <summary>Private analysis workspaces</summary>
-  <p class="meta">Local pilot · Session only · No warehouse writes. Results expire after 24 hours or sooner if source access ends. A server restart clears all work.</p>
+  <p class="meta">{% if durable_workspaces %}Account pilot · Private recipes saved for 30 days. Approvals last up to 10 minutes in this session.{% else %}Local pilot · Session only · A server restart clears all work.{% endif %} No warehouse writes. Results expire after 24 hours or sooner if source access ends.</p>
   <form>
     <label>Title <input class="input" name="title" required maxlength="80" value="Shooting and ball security"></label>
     <label>Player IDs, comma-separated <input class="input" name="players" value="201939" required></label>

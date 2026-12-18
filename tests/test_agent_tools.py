@@ -436,6 +436,7 @@ def test_metric_tiers_assign_every_metric_a_tier() -> None:
     assert catalog.tier_keys(4) == ("fantasy_points_simple", "points_created")
     assert catalog.tier_keys(5) == (
         "gp",
+        "fgm",
         "fga",
         "fg3a",
         "fta",

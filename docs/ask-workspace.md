@@ -1436,3 +1436,5 @@ per UTC day. Scratch results last up to 24 hours, recipes 30 days, with
 minute cleanup and immediate logical expiry. A restart clears all state.
 Do not enable a persistent or distributed adapter without separate isolation,
 revocation, orphan recovery and budget tests.
+
+For multi-worker use on one host, see the [durable workspace pilot](workspace-pilot.md). It is opt-in and requires a separate account and source access policy.

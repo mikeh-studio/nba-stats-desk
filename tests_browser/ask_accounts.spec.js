@@ -575,3 +575,32 @@ test("invalid Saved snapshots explain the validation failure", async ({page, con
   await page.locator("[data-save-question]").click();
   await expect(page.locator("[data-saved-notice]")).toContainText("format or size");
 });
+
+test("workspace recipes require the current signed-in account and clear on logout", async ({page, context}) => {
+  const session = await mockAccounts(context);
+  let reads = 0;
+  await page.route("**/api/workspaces", route => {
+    expect(route.request().headers()["x-ask-account"]).toBe("first");
+    reads++;
+    return route.fulfill({json: {workspaces: [
+      {id: "id", title: "Private shooting report", versions: 2, plan: {metric:"fg3_pct"}},
+    ]}});
+  });
+  await page.goto("/ask");
+  const trigger = page.locator("[data-ask-account]");
+  const panel = page.locator("[data-private-space]");
+  await trigger.click();
+  await expect(panel).toBeHidden();
+  expect(reads).toEqual(0);
+  session.signInElsewhere();
+  await page.reload();
+  await expect(trigger).not.toHaveText("Sign in");
+  await trigger.click();
+  await panel.locator("summary").click();
+  await expect(panel).toContainText("Private shooting report");
+  expect(reads).toEqual(1);
+  await page.locator("[data-account-logout]").click();
+  await expect(trigger).toHaveText("Sign in");
+  await expect(panel).not.toContainText("Private shooting report");
+  await expect(panel).toBeHidden();
+});

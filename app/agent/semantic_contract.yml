@@ -125,7 +125,7 @@ metrics:
     unit: "count"
     direction: "higher"
     description: "Three-point field goals made."
-    aliases: ["threes", "three_pointers", "3pm", "three_point_makes"]
+    aliases: ["threes", "three-pointers made", "three_pointers", "3pm", "three_point_makes"]
     game_log_key: "fg3m"
     trend_stat: "FG3M"
     leaderboard_column: "avg_fg3m"
@@ -141,6 +141,15 @@ metrics:
     trend_stat: "MIN"
     leaderboard_column: "avg_min"
     tier: 3
+  fgm:
+    label: "FGM"
+    numerator: "fgm"
+    unit: "count"
+    direction: "higher"
+    description: "Field goals made, including two- and three-point baskets."
+    aliases: ["field goals made", "made field goals"]
+    game_log_key: null
+    tier: 5
   fga:
     label: "FGA"
     numerator: "fga"
@@ -156,7 +165,7 @@ metrics:
     unit: "count"
     direction: "higher"
     description: "Three-point field goals attempted."
-    aliases: ["three point attempts", "3pt attempts", "attempted threes"]
+    aliases: ["three point attempts", "three-point attempts", "3pt attempts", "attempted threes"]
     game_log_key: null
     tier: 5
   fta:
