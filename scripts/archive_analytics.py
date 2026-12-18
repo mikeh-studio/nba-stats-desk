@@ -154,7 +154,9 @@ def main():
     manifest = json.loads(args.manifest.read_text())
     steps = plan(manifest, args.project)
     result = {"sha256": fingerprint(steps), "steps": steps}
-    if args.install_sandbox:
+    if args.install_sandbox is not None:
+        if args.install_sandbox != result["sha256"]:
+            parser.error("an approved plan digest is required")
         from google.cloud import bigquery
 
         result["receipts"] = install(

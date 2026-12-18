@@ -1,6 +1,8 @@
 """Execute the archive views and gates against synthetic historical releases."""
 
+import json
 import re
+import sys
 from types import SimpleNamespace
 
 import duckdb
@@ -226,3 +228,17 @@ def test_all_twenty_queries_against_generated_function(warehouse):
             assert release is None
         else:
             assert release == ("r/r" if name.startswith("compare") else "r")
+
+
+def test_install_requires_nonempty_digest(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest()))
+    argv = ["archive_analytics", "--manifest", str(path), "--project", PROJECT]
+    monkeypatch.setattr(sys, "argv", argv)
+    archive.main()
+    assert json.loads(capsys.readouterr().out)["sha256"]
+    argv.extend(["--install-sandbox", "", "--job-byte-cap", "1000000"])
+    with pytest.raises(SystemExit) as error:
+        archive.main()
+    assert error.value.code == 2
+    assert not capsys.readouterr().out

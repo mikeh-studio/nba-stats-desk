@@ -192,13 +192,13 @@ def main():
     policy = parse(args.policy.read_text(), ReviewPolicy)
     config = json.loads(args.config.read_text())
     queries, digest = specification(policy, config)
-    if not args.run:
+    if args.run is None:
         print(json.dumps({"queries": queries, "sha256": digest}, indent=2))
         return
-    from google.cloud import bigquery
-
     if not args.log or args.run != digest:
         parser.error("a fresh log and approved digest are required")
+    from google.cloud import bigquery
+
     with args.log.open("x") as log:
         result = run(
             bigquery.Client(project=config["candidate"]),

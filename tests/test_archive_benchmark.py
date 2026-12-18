@@ -1,3 +1,5 @@
+import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -112,3 +114,22 @@ def test_failed_trial_is_retained_and_stops(change):
             records.append,
         )
     assert len(records) == 1 and records[0]["failed"] is True
+
+
+def test_execution_requires_nonempty_digest(tmp_path, monkeypatch, capsys):
+    policy, config = inputs()
+    policy_file = tmp_path / "policy.json"
+    config_file = tmp_path / "config.json"
+    log = tmp_path / "trials.jsonl"
+    policy_file.write_text(policy.model_dump_json())
+    config_file.write_text(json.dumps(config))
+    argv = ["archive_benchmark", str(policy_file), str(config_file)]
+    monkeypatch.setattr(sys, "argv", argv)
+    bench.main()
+    assert json.loads(capsys.readouterr().out)["sha256"]
+    argv.extend(["--run", "", "--log", str(log)])
+    with pytest.raises(SystemExit) as error:
+        bench.main()
+    assert error.value.code == 2
+    assert not capsys.readouterr().out
+    assert not log.exists()
