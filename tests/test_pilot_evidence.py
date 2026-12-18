@@ -218,6 +218,9 @@ def sample():
             runtime=dict(
                 planner="example" if n else "reference",
                 model_calls=int(n > 0),
+                model_usage=[dict(call=1, model="example", provider="openai")]
+                if n
+                else [],
                 live=n > 0,
             ),
         )
@@ -347,6 +350,12 @@ def test_hold(defect):
 @pytest.mark.parametrize(
     "defect",
     [
+        "wrong_model",
+        "wrong_api",
+        "reference_runtime",
+        "no_calls_logged",
+        "all_errors",
+        "future_start",
         "budget",
         "provider",
         "executor",
@@ -383,7 +392,29 @@ def test_detail_holds(defect):
     day = packet.days[2].receipt
     adapter = proofs["adapter_replay"]
     pair = proofs["authorized_event_season"]
-    if defect == "budget":
+    if defect == "future_start":
+        update(freeze.starts.ast_to, started=4102444800)
+    elif defect in {
+        "wrong_model",
+        "wrong_api",
+        "reference_runtime",
+        "no_calls_logged",
+        "all_errors",
+    }:
+        runtime = json.loads(data[report])["runtime"]
+        call = runtime["model_usage"][0]
+        if defect == "wrong_model":
+            call["model"] = "different"
+        elif defect == "wrong_api":
+            call["provider"] = "claude"
+        elif defect == "reference_runtime":
+            runtime["planner"] = "reference"
+        elif defect == "no_calls_logged":
+            runtime["model_usage"] = []
+        else:
+            call["error_type"] = "TimeoutError"
+        update(report, runtime=runtime)
+    elif defect == "budget":
         update(report, runtime=dict(live=True, model_calls=301))
     elif defect == "provider":
         update(report, provider="claude")
@@ -483,3 +514,38 @@ def test_preflight_before_provider(tmp_path):
     (tmp_path / "source.json").write_bytes(b"changed")
     with pytest.raises(ValueError, match="freeze"):
         pilot_preflight(args, tmp_path, document)
+
+
+def test_pilot_call_guard_survives_client_options():
+    from types import SimpleNamespace
+
+    from scripts.ask_eval.budget import BudgetClient, BudgetExceeded, CallBudget
+
+    calls = []
+
+    class Provider:
+        def with_options(self, **kwargs):
+            return self
+
+        @property
+        def responses(self):
+            return self
+
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(output_text="fixture")
+
+    budget = CallBudget(1, approved=("openai", "example"))
+    for provider, model in [
+        ("claude", "example"),
+        ("openai", "different"),
+        ("openai", None),
+    ]:
+        client = BudgetClient(Provider(), budget, provider).with_options(timeout=5)
+        with pytest.raises(BudgetExceeded):
+            client.responses.create(model=model)
+    assert not calls and budget.calls == 0
+    BudgetClient(Provider(), budget, "openai").with_options(timeout=5).responses.create(
+        model="example"
+    )
+    assert budget.calls == 1 and budget.records[0]["provider"] == "openai"

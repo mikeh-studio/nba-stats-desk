@@ -132,7 +132,11 @@ questions, source bytes, consent and spending records out of Git.
   Pin the approved cost record under `budget` and `proofs.budget_review`.
   Pass both pilot flags on every invocation. For approved model runs set
   the HTTP request limit high enough for both transports and every turn.
-  A preflight failure prevents execution. Dollar limits and authority to
+  A preflight failure prevents execution. Every pilot call must match the
+  approved provider and model before dispatch. Preserve the numbered
+  per-call usage records, including failures. A live run requires a model
+  planner and at least one successful call. Recollect older results that
+  lack provider attribution. Dollar limits and authority to
   call providers remain separate operator controls.
 * Store a digest for every `Evidence.proofs` value. For
   `supported_metric_parity` use a JSON object mapping the two metric keys

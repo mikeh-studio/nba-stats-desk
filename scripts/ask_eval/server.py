@@ -157,7 +157,11 @@ def settings(request: Request = None):
 from scripts.ask_eval.budget import BudgetClient, CallBudget  # noqa: E402
 
 budget = CallBudget(
-    int(os.environ.get("ASK_EVAL_MAX_CALLS", "0")), os.environ.get("ASK_EVAL_CALL_LOG")
+    int(os.environ.get("ASK_EVAL_MAX_CALLS", "0")),
+    os.environ.get("ASK_EVAL_CALL_LOG"),
+    approved=(os.environ["ASK_EVAL_PILOT_PROVIDER"], os.environ["ASK_EVAL_PILOT_MODEL"])
+    if "ASK_EVAL_PILOT_MODEL" in os.environ
+    else None,
 )
 cassette = None
 if os.environ.get("ASK_EVAL_CASSETTE_MODE"):
@@ -239,7 +243,7 @@ if live_mode or cassette:
             client = _get_client(self, provider)
             if provider == "openai":
                 client = client.with_options(max_retries=0, timeout=30)
-        client = BudgetClient(client, budget)
+        client = BudgetClient(client, budget, provider)
         return CassetteClient(cassette, provider, client) if cassette else client
 
     StatsAgent._get_client = budgeted_client

@@ -14,7 +14,8 @@ class BudgetExceeded(RuntimeError):
 
 
 class CallBudget:
-    def __init__(self, maximum, log_path=None):
+    def __init__(self, maximum, log_path=None, *, approved=None):
+        self.approved = approved
         self.maximum = maximum
         self.calls = 0
         self.lock = Lock()
@@ -39,19 +40,28 @@ class CallBudget:
 
 
 class BudgetClient:
-    def __init__(self, wrapped, budget):
+    def __init__(self, wrapped, budget, provider=None):
+        self.provider = provider
         self.wrapped = wrapped
         self.budget = budget
         self.responses = SimpleNamespace(create=self.create)
 
     def with_options(self, **kwargs):
-        return BudgetClient(self.wrapped.with_options(**kwargs), self.budget)
+        return BudgetClient(
+            self.wrapped.with_options(**kwargs), self.budget, self.provider
+        )
 
     def create(self, **kwargs):
+        if self.budget.approved is not None and self.budget.approved != (
+            self.provider,
+            kwargs.get("model"),
+        ):
+            raise BudgetExceeded("Evaluation provider or model differs from freeze")
         number = self.budget.claim()
         started = monotonic()
         record = {
             "call": number,
+            "provider": self.provider,
             "model": kwargs.get("model"),
             "format": kwargs.get("text", {}).get("format", {}).get("name"),
         }

@@ -56,7 +56,7 @@ class Trial(Model):
     trial: Digest
 
 
-def verify_metric(read, receipt, key, start):
+def verify_metric(read, receipt, key, start, now):
     trial = parse(read(receipt).decode(), Trial)
     clock = json.loads(read(start))
     require(
@@ -80,6 +80,8 @@ def verify_metric(read, receipt, key, start):
         last = seconds
     require(
         attempts
+        and type(clock["started"]) in (float, int)
+        and 0 < clock["started"] <= now.timestamp() - last
         and attempts[-1]["patch"] == trial.patch
         and attempts[-1]["trial"] == trial.trial
         and trial.minutes == math.ceil(last / 60),
@@ -93,7 +95,7 @@ def work_minutes(starts, proofs, read, reviewer, release, now: datetime):
     authors = {"rehearsal", reviewer.casefold()}
     minutes = {}
     for key in METRICS:
-        trial = verify_metric(read, metrics[key], key, getattr(starts, key))
+        trial = verify_metric(read, metrics[key], key, getattr(starts, key), now)
         require(trial.author.casefold() not in authors, "Independent authors required")
         authors.add(trial.author.casefold())
         minutes[key] = trial.minutes

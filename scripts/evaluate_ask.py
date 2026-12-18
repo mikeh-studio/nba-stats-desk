@@ -487,6 +487,12 @@ def main():
             "ASK_EVAL_MAX_CALLS": str(args.max_model_calls or 0),
             "ASK_EVAL_CALL_LOG": str((args.output / "model-calls.jsonl").resolve()),
         }
+        env.pop("ASK_EVAL_PILOT_MODEL", None)
+        env.pop("ASK_EVAL_PILOT_PROVIDER", None)
+        if args.pilot_freeze and args.live:
+            env.update(
+                ASK_EVAL_PILOT_PROVIDER=args.provider, ASK_EVAL_PILOT_MODEL=args.model
+            )
         if args.reference:
             env["ASK_EVAL_INTELLIGENCE"] = "reference"
         env.pop("ASK_EVAL_INPUT_DIR", None)

@@ -221,6 +221,19 @@ def adjudicate(freeze, cases, report, verdict):
         "Harness or input mismatch",
     )
     require(report["label"] == verdict.run_id, "Run identifier mismatch")
+    usage = report["runtime"]["model_usage"]
+    require(
+        isinstance(usage, list)
+        and len(usage) == calls
+        and all(
+            type(entry["call"]) is int
+            and entry["model"] == verdict.planner
+            and entry["provider"] == report["provider"]
+            for entry in usage
+        )
+        and {entry["call"] for entry in usage} == set(range(1, calls + 1)),
+        "Incomplete or mismatched model usage",
+    )
     if kind == "reference":
         require(
             report["execution_mode"] == "reference_frozen_source_http"
@@ -235,7 +248,9 @@ def adjudicate(freeze, cases, report, verdict):
             report["execution_mode"].startswith("live_planner_")
             and report["runtime"]["live"] is True
             and report["model"] == verdict.planner
-            and report["runtime"]["model_calls"] > 0,
+            and report["runtime"]["planner"].strip().casefold()
+            not in {"", "fixture", "reference", "controlled"}
+            and any("error_type" not in entry for entry in usage),
             "Live planner mismatch",
         )
     require(
