@@ -166,6 +166,19 @@ function history() {
 }
 function render(payload) {
   lastPayload = payload;
+  const daily = payload.daily_health;
+  const observation = $("daily-health");
+  if (observation) {
+    observation.hidden = !daily;
+    observation.textContent = daily ? [
+      "Noon ET deadline · " + daily.state,
+      daily.target && "Target " + day(daily.target),
+      daily.data_through && "Data through " + day(daily.data_through),
+      daily.lag_days > 0 && daily.lag_days + (daily.lag_days === 1 ? " day behind" : " days behind"),
+      daily.generation && "Generation " + daily.generation + " (" + daily.profile + ")",
+      daily.checked_at && "Reader checked " + stamp(daily.checked_at),
+    ].filter(Boolean).join(" · ") : "";
+  }
   const banner = $("release-health");
   const release = payload.release_health;
   if (banner) {

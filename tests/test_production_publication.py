@@ -594,6 +594,9 @@ def production(tmp_path, policy_valid_until):
             rows = [
                 dict(
                     active_id=pid,
+                    expires_at=timestamp(
+                        envelope["manifest"]["freshness"]["expires_at"]
+                    ),
                     eligible=True,
                     revoked=False,
                     manifest=json.dumps(envelope),
@@ -1351,7 +1354,9 @@ def test_missing_authority_is_lazy_and_does_not_read_warehouse(production):
     assert p.client.reads == 0
 
 
-@pytest.mark.parametrize("kind", ["duplicate", "missing", "revoked", "wrong_id"])
+@pytest.mark.parametrize(
+    "kind", ["duplicate", "missing", "revoked", "wrong_id", "expiry"]
+)
 def test_joined_registry_refuses_ambiguous_or_ineligible_rows(
     production, monkeypatch, kind
 ):
@@ -1359,6 +1364,9 @@ def test_joined_registry_refuses_ambiguous_or_ineligible_rows(
     manifest_id = production.envelope["manifest"]["publication_id"]
     row = dict(
         active_id=manifest_id,
+        expires_at=timestamp(
+            production.envelope["manifest"]["freshness"]["expires_at"]
+        ),
         eligible=True,
         revoked=False,
         manifest=json.dumps(production.envelope),
@@ -1371,6 +1379,8 @@ def test_joined_registry_refuses_ambiguous_or_ineligible_rows(
         row["eligible"] = None
     elif kind == "revoked":
         row["revoked"] = True
+    elif kind == "expiry":
+        row["expires_at"] = timestamp(NOW)
     else:
         row["active_id"] = "pub_ffffffffffffffff"
     monkeypatch.setattr(reader, "query", lambda sql: rows)

@@ -713,7 +713,9 @@ The ratio unit displays percent. Plain rates use scale one. Run
 The generated function is deployment SQL. Existing materialized publication
 profiles stay frozen. The new rates compute from authorized appearances only.
 
-For archive setup, stage immutable snapshots under nba_archive with one
+Follow the [archive rehearsal](archive-analytics.md) for the required expiry,
+independent game inventory, isolated installation and benchmark. For archive
+setup, stage immutable snapshots under nba_archive with one
 player_game_YYYY_YY table per named season and team_game, each carrying
 release_id and season_type. Preserve minute precision or mark it unknown.
 Verify grain, complete phase coverage, score reconciliation and source rights

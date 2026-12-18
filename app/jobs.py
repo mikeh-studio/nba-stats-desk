@@ -532,6 +532,71 @@ def release_health(directory, now):
         return {"state": "unavailable"}
 
 
+def daily_health(directory, now):
+    """Project one local deadline observation without publishing operator records."""
+    from datetime import date
+
+    path = directory / "daily-health.json"
+    if not path.exists():
+        return None
+    try:
+        record = read_json(path, 65536)
+        start = datetime.fromisoformat(record["started"])
+        zone = ZoneInfo("America/New_York")
+        local = now.astimezone(zone)
+        deadline = local.replace(hour=12, minute=0, second=0, microsecond=0)
+        if local < deadline:
+            deadline -= timedelta(days=1)
+        if start.tzinfo is None or start > now:
+            raise ValueError()
+        if start.astimezone(zone).date() != deadline.date():
+            return {
+                "state": "observation overdue"
+                if local >= deadline + timedelta(minutes=5)
+                else "awaiting observation"
+            }
+        if not deadline - timedelta(minutes=5) <= start < deadline:
+            raise ValueError()
+        probe = record["readback"]
+        checked = datetime.fromisoformat(probe["checked_at"])
+        if not deadline <= checked <= min(now, deadline + timedelta(minutes=5)):
+            raise ValueError()
+        through = date.fromisoformat(probe["data_through"])
+        target = deadline.date() - timedelta(days=1)
+        generation = record["after"]["generation"]
+        if type(generation) is not int or generation <= 0 or generation >= 2**63:
+            raise ValueError()
+        profile = {
+            "core_stats_weekly_3pm_v3": "v3",
+            "core_stats_weekly_3pm_v2": "v2",
+            "core_stats_weekly_v1": "v1",
+        }.get(probe["profile"], "other")
+        state = {"met": "met", "late": "late", "expired": "expired"}.get(
+            record["status"], "unverified"
+        )
+        if state == "met" and (
+            profile != "v3"
+            or through < target
+            or record["before"] != record["after"]
+            or probe["reader_verified"] is not True
+            or not probe["publication_id"]
+            or probe["publication_id"] != record["after"]["active_id"]
+            or datetime.fromisoformat(probe["expires_at"]) <= checked
+        ):
+            state = "unverified"
+        return dict(
+            state=state,
+            target=target.isoformat(),
+            data_through=through.isoformat(),
+            lag_days=max(0, (target - through).days),
+            generation=generation,
+            profile=profile,
+            checked_at=checked.isoformat(),
+        )
+    except (KeyError, OSError, ValueError, TypeError, OverflowError):
+        return {"state": "unavailable"}
+
+
 def create_jobs_app(
     state_dir, *, scheduler=scheduler_state, also_state_dirs=(), snapshot_root=None
 ):
@@ -568,7 +633,11 @@ def create_jobs_app(
     @app.get("/api/jobs")
     def jobs():
         result = snapshot(directory, scheduler)
-        health = release_health(directory, datetime.now(UTC))
+        now = datetime.now(UTC)
+        health = release_health(directory, now)
+        daily = daily_health(directory, now)
+        if daily is not None:
+            result["daily_health"] = daily
         if health is not None:
             result["release_health"] = health
         result["jobs"] = [

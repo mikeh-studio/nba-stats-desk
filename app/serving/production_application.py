@@ -63,7 +63,7 @@ class ProductionApplication:
         start = time.monotonic()
         control = f"{self.project}.{self.namespace}_control"
         rows = self.query(
-            f"""SELECT p.active_id, r.eligible, r.revoked, r.manifest, r.manifest_digest
+            f"""SELECT p.active_id, r.eligible, r.revoked, r.manifest, r.manifest_digest, r.expires_at
                 FROM `{control}.pointer` AS p
                 LEFT JOIN `{control}.releases` AS r ON r.publication_id = p.active_id
                 WHERE p.slot = 'main' LIMIT 2"""
@@ -101,6 +101,10 @@ class ProductionApplication:
         manifest = envelope["manifest"]
         if manifest["publication_id"] != token:
             raise ValueError("production registry identity differs")
+        # The registry and the certified freshness clock must agree, including
+        # for explicitly pinned reads. The authority rechecks time on cache hits.
+        if rows[0].get("expires_at") != timestamp(manifest["freshness"]["expires_at"]):
+            raise ValueError("production registry expiry differs")
         for asset in manifest["assets"]:
             if (
                 asset["relation"]

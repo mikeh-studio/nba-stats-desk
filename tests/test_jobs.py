@@ -475,3 +475,50 @@ def test_local_warning_is_independent_of_probe_cli_window(tmp_path):
         ),
     )
     assert release_health(tmp_path, NOW)["state"] == "healthy"
+
+
+def test_daily_observation_is_separate_redacted_and_time_bounded(directory):
+    from datetime import timedelta
+
+    from app.jobs import daily_health
+
+    assert daily_health(directory, NOW) is None
+    selection = dict(generation=5, active_id="private-id")
+    payload = dict(
+        status="met",
+        started="2026-10-28T15:58:00Z",
+        before=selection,
+        after=selection,
+        reviewer="secret",
+        readback=dict(
+            checked_at="2026-10-28T16:01:00Z",
+            expires_at="2026-11-01T05:00:00Z",
+            profile="core_stats_weekly_3pm_v3",
+            data_through="2026-10-27",
+            publication_id="private-id",
+            reader_verified=True,
+        ),
+    )
+    save(directory, "daily-health.json", payload)
+    result = daily_health(directory, NOW)
+    assert (
+        result["state"] == "met"
+        and result["generation"] == 5
+        and result["profile"] == "v3"
+    )
+    assert "private-id" not in str(result) and "secret" not in str(result)
+    assert daily_health(directory, NOW + timedelta(days=1)) == {
+        "state": "observation overdue"
+    }
+    payload["readback"]["profile"] = "core_stats_weekly_3pm_v2"
+    save(directory, "daily-health.json", payload)
+    assert daily_health(directory, NOW)["state"] == "unverified"
+    payload["readback"]["profile"] = "core_stats_weekly_3pm_v3"
+    payload["readback"]["data_through"] = "2026-10-25"
+    save(directory, "daily-health.json", payload)
+    assert daily_health(directory, NOW)["state"] == "unverified"
+    payload["status"] = "late"
+    save(directory, "daily-health.json", payload)
+    assert daily_health(directory, NOW)["lag_days"] == 2
+    save(directory, "daily-health.json", {"status": "unavailable"})
+    assert daily_health(directory, NOW) == {"state": "unavailable"}
