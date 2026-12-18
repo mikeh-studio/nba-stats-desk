@@ -16,6 +16,7 @@ CHECKS = (
     "analytics_components",
     "analytics_reconcile",
     "analytics_inventory",
+    "analytics_seasons",
 )
 SOURCES = {
     "release_selection",

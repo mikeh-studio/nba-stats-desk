@@ -41,7 +41,7 @@ generate an offline plan using the reviewed profile.
 
 The planner checks dbt node identity, project, view schema, source text and
 generated contract files. It renders only the three reviewed model templates and
-four checks with explicit project references. It does not run the rest of the
+five checks with explicit project references. It does not run the rest of the
 dbt project. Inspect `steps` and pin `sha256` externally. Use a reviewed
 per-job byte ceiling. The following command performs staging writes.
 
@@ -80,11 +80,67 @@ scopes have null IDs. Unavailable answers have null values. Freeze the workload
 before running. The same per-case cap applies independently to both lanes.
 
     python -m scripts.archive_benchmark policy.json config.json > preview.json
-    python -m scripts.archive_benchmark policy.json config.json --run "$WORKLOAD_SHA" --log fresh.jsonl > results.json
+    python -m scripts.archive_benchmark policy.json config.json --run "$WORKLOAD_SHA" --access access.json --log fresh.jsonl > results.json
 
-The second invocation can bill up to twice the sum of the policy byte caps.
+Before accessing archive data the second invocation runs a separate
+`SELECT SESSION_USER()` identity check. It requires the frozen analyst
+identity and zero billed bytes. The measured queries can bill up to twice
+the sum of the policy byte caps.
 It runs 30 alternating pairs for each of 20 workloads. It stops on failed
 queries, unexpected results, missing billing data, cache hits or cap exhaustion.
-Keep the log even for failed runs. A retry needs a fresh budget review.
+The runner verifies the pinned access window before and after each trial.
+The log records analyst, start and end times. The audit requires all trials
+in order under the same valid approval. A job that finishes after expiry
+stops the run and cannot earn credit. Keep the log even for failed runs. A retry needs a fresh budget review.
 Use the analyst and performance fields in the independent readiness bundle
 for the p95 and relative cost checks. Passing a rehearsal never opens access.
+
+## Evidence for a supervised benchmark
+
+The full-season check requires one release, 1,230 distinct games, 30 unique
+team IDs and abbreviations and 82 games per team in each regular season.
+Reconcile the independent inventories first. Matching synthetic fixtures
+cannot establish source independence.
+
+Keep all evidence outside the repository. Before freezing the workload add a
+`freeze` object to the configuration. Include the analyst's BigQuery job
+email in `analyst`, an independent `reviewer`, `approval_reference` and
+`max_billed_bytes` covering both lanes. Pin `games_sha256`, `teams_sha256`,
+`releases_sha256`, `negative_sha256` and `access_sha256`. Use lowercase hex.
+The fixed SQL, policy, identities, expectations and these hashes all affect
+the workload digest. Validate external signatures and audit logs separately.
+
+Obtain a private access receipt from the test operator. It must identify the
+analyst, reviewer, signature_reference, checked_at and expires_at (offset-aware).
+In `projects` key both entries by exact project ID. Each entry repeats the
+four fixture hashes and includes `checks` for summary, team_view, metric
+(allowed) and direct_archive, other_workspace, write (denied). Each check
+requires a distinct reference and result. Denials also require a verified
+existing target (`target_verified` true) and reason `accessDenied`. Test writes
+only on a disposable canary with separate authorization. A missing object,
+login failure or network error cannot demonstrate isolation.
+
+The offline audit uses separate digests for the ordered job log and the
+independent consumer and recovery packet.
+
+    python -m scripts.archive_benchmark policy.json config.json \
+      --audit "$WORKLOAD_SHA" --access access.json --log fresh.jsonl \
+      --log-sha256 "$LOG_SHA" --proof review.json --proof-sha256 "$REVIEW_SHA"
+
+Include `workload_sha256`, `run_id` and `checks` in the packet. For each SQL
+case capture cold and warm results on api, json and sse. Record case, channel,
+cache, player, status, value, release_id and a distinct trace_sha256. Normalize
+unsupported requests to unavailable with null value and the expected release
+identity. Preserve underlying response traces and verify their meaning.
+
+The `recovery` object identifies the candidate project, releases_sha256,
+reviewer, signature_reference, distinct source and copy, started, restored and
+cleaned times, cleanup_reference, source_unchanged and private_verified flags.
+Supply `before` and `after` by season with games, team_rows, player_rows and
+SHA-256 fields for objects, rows, keys, games and scores (suffix `_sha256`).
+Use canonical sorted exports for both sides. Preserve the original archive.
+See `test_pinned_archive_review` for a synthetic packet example.
+
+Reconcile every job ID and its principal with cloud audit records. This
+offline check verifies evidence consistency. It cannot establish the origin
+of a receipt, grant access, or authorize a rollout.

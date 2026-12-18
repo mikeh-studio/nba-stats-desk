@@ -62,7 +62,12 @@ def test_archive_clean(warehouse):
         "select count(*) from nba_analytics.fct_player_game"
     ).fetchone() == (6,)
     for name in archive.CHECKS:
-        assert not check(warehouse, name.removeprefix("analytics_"))
+        violations = check(warehouse, name.removeprefix("analytics_"))
+        if name == "analytics_seasons":
+            # The small fixture reconciles internally but only supplies one game per season.
+            assert sorted(violations) == [("2023-24",), ("2024-25",), ("2025-26",)]
+        else:
+            assert not violations
 
 
 @pytest.mark.parametrize(
@@ -242,3 +247,18 @@ def test_install_requires_nonempty_digest(tmp_path, monkeypatch, capsys):
         archive.main()
     assert error.value.code == 2
     assert not capsys.readouterr().out
+
+
+def test_complete_schedules(warehouse):
+    # Construct 82 games per team, then keep 1,230 games but shift a team slot.
+    warehouse.execute("""delete from nba_archive.team_game;
+    insert into nba_archive.team_game
+    select s.season,s.season_type,s.release_id,cast(i as varchar),
+           cast(substr(s.season,1,4)||'-10-12' as date),
+           i%15+15*k+1, 'team-'||cast(i%15+15*k+1 as varchar),
+           i%15+15*(1-k)+1, 2
+    from nba_archive.release_selection s cross join range(1230) g(i) cross join range(2) t(k)""")
+    assert not check(warehouse, "seasons")
+    warehouse.execute("""update nba_archive.team_game set team_id=2,team_abbr='team-2'
+    where season='2025-26' and game_id='0' and team_id=1""")
+    assert check(warehouse, "seasons") == [("2025-26",)]
