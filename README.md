@@ -13,6 +13,11 @@ executes them using governed calculations and read-only data access.
 
 ![Ask: Jalen Brunson's 2025–26 playoff performance, with an overview, key takeaways, and percentile-ranked metrics against his regular season](docs/images/ask.jpg)
 
+The public repository includes a working reference app and shared analytics
+code. Start with the [offline demo](docs/core-offline-replay.md) to try Ask with
+synthetic data and no cloud or model credentials. Hosted features can differ
+from the reference app. See the [development boundary](docs/public-private-boundary.md).
+
 ## Explore
 
 | Experience | What it does |

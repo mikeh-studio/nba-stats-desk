@@ -7,6 +7,7 @@ guard, not a comprehensive secret scanner or a review of Git history.
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -35,6 +36,7 @@ PRIVATE_FILES = {
     "webserver_config.py",
 }
 PRIVATE_SUFFIXES = {
+    ".whl",
     ".ipynb",
     ".jsonl",
     ".parquet",
@@ -66,11 +68,39 @@ SECRET_PATTERNS = {
 }
 
 
+def reserved(name: str) -> bool:
+    # Installed extensions are selected by entry point, never imported by the host.
+    normalized = name.casefold().replace("-", "_").split(".", 1)[0]
+    return normalized == "hosted_app" or normalized.startswith("nba_stats_desk_")
+
+
+def imports_extension(source: bytes) -> bool:
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(reserved(n.name) for n in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and reserved(node.module or ""):
+            return True
+        if isinstance(node, ast.Call) and node.args:
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+            arg = node.args[0]
+            if (
+                name in {"__import__", "import_module"}
+                and isinstance(arg, ast.Constant)
+                and isinstance(arg.value, str)
+                and reserved(arg.value)
+            ):
+                return True
+    return False
+
+
 def private_path(path: str) -> bool:
     path = path.casefold()
     p = PurePosixPath(path)
     return (
         bool(set(p.parts[:-1]) & PRIVATE_DIRS)
+        or any(reserved(part) for part in p.parts)
         or p.name in PRIVATE_FILES
         or (p.name.startswith(".env") and p.name != ".env.example")
         or p.suffix in PRIVATE_SUFFIXES
@@ -109,6 +139,12 @@ def check_index(root: Path) -> list[tuple[str, str]]:
             failures.append((path, "private artifact path"))
         if mode == b"160000":
             continue  # Submodule content is outside this repository's index.
+        if path.casefold().endswith((".py", ".pyi")) and mode != b"120000":
+            try:
+                if imports_extension(content):
+                    failures.append((path, "private extension import"))
+            except (SyntaxError, ValueError):
+                failures.append((path, "cannot inspect Python imports"))
         for rule, pattern in SECRET_PATTERNS.items():
             if re.search(pattern, content):
                 failures.append((path, rule))

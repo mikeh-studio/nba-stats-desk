@@ -39,7 +39,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
 
-      - name: Verify public repository boundary
+      - name: Check public artifacts, credentials and extension imports
         run: python scripts/check_public_boundary.py
 
       - name: Check acquisition maintenance boundary
@@ -49,6 +49,11 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+
+      - name: Run standalone public demo without an installed provider
+        env:
+          PYTHON_DOTENV_DISABLED: "1"
+        run: python -m pytest -q tests/test_core_replay.py::test_standalone_demo_entrypoint
 
       - name: Lint (ruff)
         run: ruff check .

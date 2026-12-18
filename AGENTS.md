@@ -6,8 +6,12 @@ continue; shared requirements must work in a fresh clone.
 ## Work safely
 
 - Inspect branch and working changes; preserve unrelated work and stage only task-owned files.
-- This repository owns the platform and web app, including the standalone
-  reference planner. Model-backed planning lives in an optional installed provider
+- This repository owns the shared platform, runnable reference web app and
+  standalone reference planner. Start new hosted features, product screens,
+  personalization and production operations in private. Keep reference behavior,
+  shared fixes and independently reviewed synthetic demonstrations here.
+  Never publish a mixed checkout. Review the exact public diff with the owner
+  before any public push, including a new branch. Model-backed planning lives in an optional installed provider
   (see the [provider contract](docs/intelligence-contract.md)). Follow the
   [boundary policy](docs/public-private-boundary.md).
 - Follow the exact [acquisition development boundary](docs/acquisition-development-boundary.json).
@@ -19,7 +23,7 @@ continue; shared requirements must work in a fresh clone.
   exact maintenance disposition and human review. Shared guard changes use ordinary
   public review/tests and are reported without private maintenance records. Passing
   CI grants no publication.
-  Public UI, dbt models and shared interfaces retain public ownership. Pipeline
+  Reference UI, dbt models and shared interfaces retain public ownership. Pipeline
   orchestration paths have the separate classifications in the path map.
 - Keep credentials, raw conversations, feedback, and exports out of Git.
   Keep provider catalog checks local; do not add provider keys to CI for them.
@@ -49,7 +53,7 @@ continue; shared requirements must work in a fresh clone.
 
 ## PRs
 
-- Start new PRs on fresh `codex/` branches from latest `origin/main`; isolate dirty work.
+- Start new PRs on fresh descriptive branches without a default prefix from latest `origin/main`; isolate dirty work.
 - Fetch and rebase before opening a PR; retain the newest intended `STATIC_VERSION`.
 - After pushing, run `gh pr view <number> --json mergeStateStatus,headRefOid,url`.
   Resolve confirmed conflicts, rerun affected checks, and use `--force-with-lease`

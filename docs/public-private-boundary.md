@@ -1,10 +1,29 @@
 # Public / Private Boundary
 
 This repository retains the existing public platform: ingestion, contracts, dbt models,
-the web app, Ask orchestration, deterministic rendering, the evaluation harness and
+the reference web app, reference Ask orchestration, deterministic rendering, the evaluation harness and
 a standalone reference planner. Model-backed planning can be supplied by an optional
 installed provider through the [provider contract](intelligence-contract.md); the
 app runs fully without one.
+
+## Where to develop a change
+
+Keep the public app runnable on its own. Shared statistics, season and player
+identity, source guards, evidence and claim validation, reference interfaces,
+existing screens, synthetic fixtures and reusable evaluation tools belong here.
+Continue maintaining the published app, including correctness and security fixes.
+
+New hosted screens and workflows, editorial selection, personalization, model
+policies, production operations and product-specific tests start privately.
+Keep the dependency one way. Use a documented provider interface for optional
+capabilities and keep a working reference implementation. Split mixed changes
+by responsibility. Submit a reusable fix with its own synthetic regression,
+without copying private code, production examples or operational metadata.
+
+Run the index check before any public push and obtain approval of the exact
+reviewed diff. A public branch is already publication. Never stage a mixed
+product checkout wholesale. Browser-delivered code is visible to its users.
+Keep sensitive decisions on the server.
 
 ## Acquisition and unified data development boundary
 
@@ -25,7 +44,7 @@ historical source is distinct from its supported public dependency. This policy
 changes no source guard, app behavior, source access, scheduler, warehouse, host
 lock or dependency pin, and removes no public code.
 
-Public UI, serving, dbt models, reference behavior and shared interfaces retain
+Reference UI, shared serving, dbt models, reference behavior and shared interfaces retain
 public ownership. Acquisition orchestration helpers such as `dags/dbt_builds.py`,
 `dags/nba_pipeline.py`, `dags/publication.py`, `dags/warehouse_stages.py` and
 `dags/season_config.py` are separately classified in the map; retaining dbt models
@@ -69,6 +88,10 @@ to users, so anything sensitive stays server-side.
   check against the Git index, including files force-added despite ignore rules.
   It rejects private artifact paths and recognizable provider/cloud credentials;
   diagnostics show paths and rule names, never matching content.
+- The check also rejects hosted package directories, wheel archives and direct
+  Python imports from reserved application namespaces. CI exercises the
+  standalone synthetic Ask demo. Neither check identifies arbitrary copied
+  business logic, constructed module names or every transitive dependency.
 - The check is targeted, not a comprehensive secret scanner or history scrubber.
   Review fixtures and public artifacts even when it passes, and construct synthetic
   credential-shaped test values at runtime instead of adding scanner exceptions.
