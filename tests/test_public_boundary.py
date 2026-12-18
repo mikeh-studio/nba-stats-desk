@@ -13,6 +13,9 @@ from scripts.check_public_boundary import check_index, private_path
         "app/.env.local",
         "AGENTS.local.md",
         "nested/AGENTS.override.md",
+        "packages/hosted-app/src/site.py",
+        "src/NBA_STATS_DESK_Example/routes.py",
+        "extensions/extension.whl",
         "reports/review.html",
         "local_notes/history.json",
         "exports/warehouse.csv",
@@ -137,3 +140,32 @@ def test_nested_claude_import_remains_private(tmp_path):
     (tmp_path / "nested").mkdir()
     stage(tmp_path, "nested/CLAUDE.md", "@AGENTS.md\n")
     assert ("nested/CLAUDE.md", "private artifact path") in check_index(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from nba_stats_desk_example.routes import mount",
+        "import os, nba_stats_desk_example as extension",
+        "if False:\n    import hosted_app",
+        "importlib.import_module('nba_stats_desk_example.routes')",
+        "__import__('nba_stats_desk_example')",
+    ],
+)
+def test_index_rejects_direct_extension_dependencies(tmp_path, source):
+    init_repo(tmp_path)
+    stage(tmp_path, "reference.py", source)
+    (tmp_path / "reference.py").write_text("# unrelated edit")
+    assert check_index(tmp_path) == [("reference.py", "private extension import")]
+
+
+def test_index_allows_provider_discovery_and_documentation(tmp_path):
+    init_repo(tmp_path)
+    stage(
+        tmp_path,
+        "reference.py",
+        "from importlib.metadata import entry_points\n"
+        "# import nba_stats_desk_example\n"
+        "providers = entry_points(group='nba_stats_desk.intelligence.v2')\n",
+    )
+    assert not check_index(tmp_path)

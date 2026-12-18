@@ -199,6 +199,22 @@ def test_stream_authority_error_becomes_error_event(bundle):
     assert "event: error" in stream and "event: final" not in stream
 
 
+def test_standalone_demo_entrypoint(monkeypatch):
+    from scripts.serve_core_replay import application as demo
+
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.delenv("ASK_INTELLIGENCE_PROVIDER", raising=False)
+    with TestClient(
+        demo(), base_url="http://127.0.0.1", client=("127.0.0.1", 45678)
+    ) as client:
+        assert "Offline synthetic replay" in client.get("/ask").text
+        answer = client.post(
+            "/api/agent/ask", json={"question": "Test Player A total points"}
+        )
+        assert answer.status_code == 200
+        assert "10.0" in answer.text
+
+
 def test_actual_routes_and_scope_limits(bundle):
     with TestClient(
         application(bundle), base_url="http://127.0.0.1", client=("127.0.0.1", 45678)
